@@ -1,0 +1,10 @@
+[package]
+name = "knots-core"
+description = "Knots, braids and weaves for Bunch-a-Knots (no GUI, no dependencies)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Intentionally empty, like beads-core: it builds for desktop, web and Android unchanged.

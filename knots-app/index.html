@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Bunch-a-Knots Macramé &amp; Weaving Designer</title>
+
+    <!-- Trunk builds the program (the BunchAKnots binary) for the web and copies the icon. -->
+    <!-- wasm-opt shrinks the program; newer Rust uses WebAssembly features that it
+         must be told about (all current browsers support them). -->
+    <link data-trunk rel="rust" data-bin="BunchAKnots" data-cargo-profile="web-release" data-wasm-opt="2"
+          data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals" />
+    <link data-trunk rel="icon" href="assets/icon.png" />
+    <!-- Tells Apache web servers what a .wasm file is (ignored elsewhere). -->
+    <link data-trunk rel="copy-file" href="web-extra/.htaccess" />
+
+    <style>
+        html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: #f0f0f0; }
+        /* A thin bar on top, the program in the middle (it fills whatever is left), a line at the bottom. */
+        body { display: flex; flex-direction: column; font-family: "Segoe UI", Ubuntu, sans-serif; }
+        .top-bar, .bottom-bar { flex: none; background: #2a2018; color: #d9cbb8; font-size: 13px; }
+        .top-bar { padding: 4px 12px; display: flex; justify-content: space-between; }
+        .bottom-bar { padding: 4px 12px; text-align: center; }
+        .top-bar a, .bottom-bar a { color: #f0c46a; text-decoration: none; }
+        .top-bar a:hover, .bottom-bar a:hover { text-decoration: underline; }
+        .support { margin: 0; line-height: 1.5; }
+        #app { flex: 1; position: relative; min-height: 0; }
+        canvas { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        #loading_text {
+            position: absolute; top: 45%; left: 0; right: 0; text-align: center;
+            font-size: 20px; color: #444;
+        }
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <a class="home-link" href="https://www.zewind.com/">&larr; zewind.com</a>
+        <span id="version"></span>
+    </div>
+    <div id="app">
+        <canvas id="the_canvas_id"></canvas>
+        <div id="loading_text">Loading Bunch-a-Knots…</div>
+    </div>
+    <div class="bottom-bar">
+        <p class="support">Free to use. If you find it useful and would like to support future improvements,
+            you can <a href="https://buymeacoffee.com/geodave" target="_blank" rel="noopener">☕ buy me a coffee</a>.
+            Entirely optional, always appreciated. · <a href="https://www.zewind.com/">More tools at zewind.com</a></p>
+    </div>
+    <script>
+        // A share link pasted into this same tab only changes the part after
+        // the #, so the page is loaded again to open it.
+        addEventListener("hashchange", () => { if (location.hash.startsWith("#d=")) location.reload(); });
+    </script>
+</body>
+</html>

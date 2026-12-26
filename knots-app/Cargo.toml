@@ -1,0 +1,34 @@
+[package]
+name = "knots-app"
+description = "Bunch-a-Knots Macramé & Weaving Designer - desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "BunchAKnots"
+path = "src/main.rs"
+
+[dependencies]
+knots-core = { path = "../knots-core" }
+# The same versions as Bunch-a-Beads.
+eframe = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.15"
+web-time = "1.1"      # a clock that also works in a browser (eframe already uses it)
+miniz_oxide = "0.8"   # packs a design into a share link (image and eframe already use it)
+
+# Only for the web version (built with Trunk, see README).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "Node", "HtmlElement", "HtmlCanvasElement", "HtmlAnchorElement",
+    "Storage", "Blob", "Url", "Location", "History",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"   # puts the icon into BunchAKnots.exe

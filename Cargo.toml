@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["knots-core", "knots-app"]
+
+[workspace.package]
+version = "0.7.1"
+edition = "2021"
+license = "MIT"
+authors = ["David Bunch"]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.knots-core]
+opt-level = 3   # drawing the cord stays quick in debug builds
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# The web build: like release, but keeps the WebAssembly feature list that
+# wasm-bindgen reads (wasm-opt still shrinks the program afterwards).
+[profile.web-release]
+inherits = "release"
+strip = "debuginfo"

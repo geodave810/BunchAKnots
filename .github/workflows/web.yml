@@ -1,0 +1,80 @@
+# Builds the web version (WebAssembly).
+# - On a version tag (e.g. v0.7.1): attaches BunchAKnots-web-(version).zip to
+#   that GitHub Release (unzip it into a folder on your own web site), and
+#   publishes it on GitHub Pages if Pages is turned on.
+# - By hand (Actions > Web version > Run workflow): builds it, keeps the zip
+#   with the run (Artifacts), and publishes it on GitHub Pages if turned on.
+# GitHub Pages, one-time setup: Settings > Pages > Source: "GitHub Actions".
+name: Web version
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the zip to the Release
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # The version number, from Cargo.toml, goes in the file name.
+      - name: Version number
+        run: |
+          VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | tr -d '\r')
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VER" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the version in Cargo.toml is $VER."
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: Build
+        working-directory: knots-app
+        # "./" lets the same files work in any folder of any web site.
+        run: trunk build --release --public-url ./
+      - name: Zip it for your own web site
+        run: |
+          cp LICENSE knots-app/dist/LICENSE.txt
+          cd knots-app/dist
+          zip -qr "../../BunchAKnots-web-$VER.zip" .
+      - uses: actions/upload-artifact@v5
+        with:
+          name: BunchAKnots-web
+          path: BunchAKnots-web-*.zip
+          if-no-files-found: error
+      - name: Attach to the GitHub Release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: BunchAKnots-web-*.zip
+          fail_on_unmatched_files: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: knots-app/dist
+
+  # Publishing on GitHub Pages only works once Pages is turned on (see the top);
+  # until then this step fails without stopping the rest.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

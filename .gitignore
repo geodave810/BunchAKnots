@@ -1,0 +1,4 @@
+/target
+**/*.rs.bk
+/knots-app/dist
+/BunchAKnots-web*.zip

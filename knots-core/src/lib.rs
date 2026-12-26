@@ -1,0 +1,27 @@
+//! Bunch-a-Knots: designing macramé, braids and flat weaves.
+//!
+//! - `design`: the piece as a list of sections, plus saving and opening
+//! - `build`: turns the sections into the 3D path of every cord
+//! - `friendship`: works out the knots for a picture
+//! - `mat`: the path of a Celtic mat's or Turk's head's cord
+//! - `relax`: pulls the cords snug without letting them pass through each other
+//! - `render`: draws the cords, with a depth for every pixel
+//! - `report`: finished size, cords to cut, and the written steps
+//! - `pdf`: the printed design sheet
+//! - `gif`: the animated GIF writer from Bunch-a-Beads
+
+pub mod build;
+pub mod design;
+pub mod friendship;
+pub mod gif;
+pub mod mat;
+pub mod pdf;
+pub mod relax;
+pub mod render;
+pub mod report;
+
+pub use build::{Bead, Model, Step, Strand};
+pub use design::{Bag, Basket, Colors, CordLook, Design, Dir, Hanger, Kind, Photo, Section, Shape, Top};
+pub use friendship::{Chart, Knot, Preset};
+pub use mat::Mat;
+pub use render::{Rgba, View};
