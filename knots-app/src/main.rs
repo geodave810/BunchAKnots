@@ -6,6 +6,7 @@ mod beads;
 mod help;
 mod library;
 mod link;
+mod loom_box;
 mod platform;
 
 /// The desktop program.

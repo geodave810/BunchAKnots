@@ -1,6 +1,7 @@
 //! A design: the cords, and a list of sections worked from the top down.
 
 use crate::friendship::{self, Preset};
+use crate::loom::{self, Loom};
 use crate::mat::{self, Mat};
 use crate::render::Rgba;
 use std::sync::Arc;
@@ -449,6 +450,23 @@ impl Shape {
             Shape::Slope => "Slope",
         }
     }
+    /// Where one color ends and the next begins on a row of `count`, across
+    /// `n` cords. Too few cords for a shape have none.
+    pub fn edges(self, n: usize, row: usize, count: usize) -> Vec<usize> {
+        if n < 6 || self == Shape::Plain {
+            return vec![];
+        }
+        let most = ((n - 2) / 2) as f64;
+        let f = (row as f64 + 0.5) / count as f64;
+        let near = |f: f64| (most + (2.0 - most) * f).round() as usize;
+        let e = match self {
+            Shape::Up => near(f),
+            Shape::Down => near(1.0 - f),
+            Shape::Diamond => near(1.0 - (2.0 * f - 1.0).abs()),
+            _ => return vec![(2.0 + (n as f64 - 4.0) * f).round() as usize],
+        };
+        vec![e, n - e]
+    }
     /// What it means for a fringe.
     pub fn trim(self) -> &'static str {
         match self {
@@ -537,6 +555,8 @@ pub struct Section {
     pub rgb2: [u8; 3],
     pub bag: Bag,
     pub basket: Basket,
+    /// Its height as measured on the loom machine, or 0 to go by the drawing.
+    pub hand_mm: f64,
 }
 
 impl Section {
@@ -590,6 +610,7 @@ impl Section {
             rgb2: if kind.basket() { REED } else { RUST },
             bag: Bag::default(),
             basket: Basket::default(),
+            hand_mm: 0.0,
             preset: Preset::Chevron,
             grid: if kind == Kind::Friendship {
                 Preset::Chevron.grid(8, 4)
@@ -765,6 +786,8 @@ pub struct Design {
     pub extra_pct: f64,
     /// Correction from your own test piece, percent (can be negative).
     pub adjust_pct: f64,
+    /// For weaving it on the loom machine.
+    pub loom: Loom,
 }
 
 pub const CREAM: [u8; 3] = [232, 218, 190];
@@ -789,6 +812,7 @@ impl Default for Design {
             ends_mm: 150.0,
             extra_pct: 10.0,
             adjust_pct: 0.0,
+            loom: Loom::default(),
         }
     }
 }
@@ -1435,6 +1459,11 @@ impl Design {
             "loop_mm = {}\nring_mm = {}\nends_mm = {}\nextra_pct = {}\nadjust_pct = {}\n",
             self.loop_mm, self.ring_mm, self.ends_mm, self.extra_pct, self.adjust_pct
         );
+        // Only when it's been changed, so other designs stay as they were.
+        if self.loom != Loom::default() {
+            let l = self.loom;
+            t += &format!("loom = {} {} {} {}\n", l.yarn_mm, l.row_mm, l.loose, l.catch as u8);
+        }
         for s in &self.sections {
             let (h, m) = (s.hanger, s.mat);
             let picture = if s.kind == Kind::RopeBowl {
@@ -1480,8 +1509,12 @@ impl Design {
             } else {
                 String::new()
             };
+            let hand = match s.hand_mm {
+                m if m > 0.0 => format!(" hand={m}"),
+                _ => String::new(),
+            };
             t += &format!(
-                "section = {} count={} group={} dir={} slanted={} bead_mm={} color={} length_mm={} colors={} band={}{picture}\n",
+                "section = {} count={} group={} dir={} slanted={} bead_mm={} color={} length_mm={} colors={} band={}{hand}{picture}\n",
                 s.kind.key(),
                 s.count,
                 s.group,
@@ -1542,6 +1575,18 @@ impl Design {
                 "ends_mm" => num(val, 0.0, 2000.0).map(|v| d.ends_mm = v),
                 "extra_pct" => num(val, 0.0, 200.0).map(|v| d.extra_pct = v),
                 "adjust_pct" => num(val, -50.0, 200.0).map(|v| d.adjust_pct = v),
+                "loom" => match val.split_whitespace().collect::<Vec<_>>()[..] {
+                    [y, r, l, c] => (|| {
+                        d.loom = Loom {
+                            yarn_mm: num(y, 0.5, loom::MAX_YARN_MM)?,
+                            row_mm: num(r, 0.5, 10.0)?,
+                            loose: num(l, 1.0, 12.0)? as u32,
+                            catch: c == "1",
+                        };
+                        Some(())
+                    })(),
+                    _ => None,
+                },
                 "section" => {
                     let mut w = val.split_whitespace();
                     let kind = w.next().and_then(|k| Kind::ALL.into_iter().find(|x| x.key() == k));
@@ -1589,6 +1634,7 @@ impl Design {
                                 "basket_wide" => s.basket.wide_mm = num(b, 30.0, 600.0).unwrap_or(150.0),
                                 "basket_tall" => s.basket.tall_mm = num(b, 0.0, 600.0).unwrap_or(90.0),
                                 "lean" => s.basket.lean = num(b, 0.0, 50.0).unwrap_or(12.0),
+                                "hand" => s.hand_mm = num(b, 0.0, 500.0).unwrap_or(0.0),
                                 "bag_wide" => s.bag.wide_mm = num(b, 80.0, 1000.0).unwrap_or(300.0),
                                 "bag_tall" => s.bag.tall_mm = num(b, 80.0, 1000.0).unwrap_or(280.0),
                                 "pot" => s.hanger.pot_mm = num(b, 40.0, 500.0).unwrap_or(150.0),
@@ -1654,6 +1700,9 @@ mod tests {
         for d in Design::samples() {
             assert_eq!(Design::from_text(&d.to_text()).unwrap(), (d, 0));
         }
+        let mut d = Design::default();
+        (d.loom.yarn_mm, d.loom.catch) = (2.5, true);
+        assert_eq!(Design::from_text(&d.to_text()).unwrap(), (d, 0));
         assert!(Design::from_text("hello").is_err());
     }
 }

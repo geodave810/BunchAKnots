@@ -51,7 +51,7 @@ jobs:
           cp LICENSE knots-app/dist/LICENSE.txt
           cd knots-app/dist
           zip -qr "../../BunchAKnots-web-$VER.zip" .
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: BunchAKnots-web
           path: BunchAKnots-web-*.zip

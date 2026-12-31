@@ -194,7 +194,7 @@ impl Frame {
 }
 
 /// How far apart hanging cords are where yarn is woven through them.
-const YARN_GAP: f64 = 2.1;
+pub const YARN_GAP: f64 = 2.1;
 
 /// How far below its start a net bag's first knots are, in its radius.
 pub(crate) const BAG_NECK: f64 = 0.75;
@@ -1071,24 +1071,8 @@ impl Builder {
         const P: f64 = 1.0;
         self.yarn_start();
         self.job = Use::Weave;
-        let shape = if n < 6 { Shape::Plain } else { s.shape };
-        // Where the shape's two edges should be, on each row.
-        let most = (n - 2) / 2;
-        let edge = |row: usize| {
-            let f = (row as f64 + 0.5) / count as f64;
-            let near = |f: f64| (most as f64 + (2.0 - most as f64) * f).round() as usize;
-            match shape {
-                Shape::Up => near(f),
-                Shape::Down => near(1.0 - f),
-                Shape::Diamond => near(1.0 - (2.0 * f - 1.0).abs()),
-                _ => (2.0 + (n as f64 - 4.0) * f).round() as usize,
-            }
-        };
-        let goal = |row: usize| match shape {
-            Shape::Plain => vec![],
-            Shape::Slope => vec![edge(row)],
-            _ => vec![edge(row), n - edge(row)],
-        };
+        let shape = s.shape;
+        let goal = |row: usize| shape.edges(n, row, count);
         let areas = goal(0).len() + 1;
         // How far each yarn has got: from its first cord up to its last.
         let mut from = vec![0; areas];

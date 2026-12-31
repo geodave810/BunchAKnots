@@ -7,6 +7,8 @@
 //! - `relax`: pulls the cords snug without letting them pass through each other
 //! - `render`: draws the cords, with a depth for every pixel
 //! - `report`: finished size, cords to cut, and the written steps
+//! - `loom`: a hanging as passes for the loom machine
+//! - `machine`: the loom machine's own settings, its times and its G-code
 //! - `pdf`: the printed design sheet
 //! - `gif`: the animated GIF writer from Bunch-a-Beads
 
@@ -14,6 +16,8 @@ pub mod build;
 pub mod design;
 pub mod friendship;
 pub mod gif;
+pub mod loom;
+pub mod machine;
 pub mod mat;
 pub mod pdf;
 pub mod relax;

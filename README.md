@@ -74,6 +74,8 @@ The same program runs in a web browser, with no install. Designs are saved as do
 
 **Build it again after a change:** double-click `build_web.bat`. It works like the one in Bunch-a-Beads and makes a new `BunchAKnots-web-(version).zip` in the project folder. GitHub makes the same zip for every release. When updating the site, delete the old files in that folder first, because their names change with each build. To change the bar, links or wording round the program, edit `knots-app/index.html`.
 
+**Loom machine:** **File > Save for Loom** turns a hanging into passes for a 24-cord loom with 4 yarn colors, and shows the front and back a pass at a time. It gives the time and the yarn for each color, warns about loose yarn, and saves the passes as JSON or the machine's moves as G-code. The machine's distances, speeds and commands are settings. Nothing has been woven with it yet. The files are described in [docs/LOOM-FILE.md](docs/LOOM-FILE.md).
+
 ## About the cord lengths
 Lengths are measured along the 3D model after the knots are pulled snug, plus the spare cord and loose ends you set. They have not been checked against tied pieces. Tie a short test piece first, compare, and put the difference in **My tying adjustment**.
 
@@ -86,6 +88,8 @@ knots-core/   no GUI and no dependencies, like beads-core
   build.rs    follows every cord through every section, and records the steps
   mat.rs      the path of the cord in a Celtic mat or a Turk's head
   friendship.rs works out the knots for a friendship picture
+  loom.rs     a hanging as passes for the loom machine
+  machine.rs  the loom's own settings, its times and its G-code
   relax.rs    pulls the cords snug without letting them pass through each other
   render.rs   draws the cords with a depth for every pixel, and the cord's own twist
   report.rs   cut list, beads and written steps
@@ -115,7 +119,7 @@ The settings are in `.github/workflows`:
    ```powershell
    git init
    git add .
-   git commit -m "Bunch-a-Knots 0.7.1"
+   git commit -m "Bunch-a-Knots 0.10.0"
    git branch -M main
    git remote add origin https://github.com/<your-name>/BunchAKnots.git
    git push -u origin main
@@ -126,14 +130,14 @@ The settings are in `.github/workflows`:
 1. Change `version` in `Cargo.toml`, build once so `Cargo.lock` follows, then commit and push.
 2. Tag it with the same number, with a `v` in front, and push the tag:
    ```powershell
-   git tag v0.7.1
-   git push origin v0.7.1
+   git tag v0.10.0
+   git push origin v0.10.0
    ```
 3. When the **Actions** tab is green, the **Releases** page has:
-   - `BunchAKnots-windows-0.7.1.zip`
-   - `BunchAKnots-linux-0.7.1.tar.gz`
-   - `BunchAKnots-macos-0.7.1.tar.gz`
-   - `BunchAKnots-web-0.7.1.zip`
+   - `BunchAKnots-windows-0.10.0.zip`
+   - `BunchAKnots-linux-0.10.0.tar.gz`
+   - `BunchAKnots-macos-0.10.0.tar.gz`
+   - `BunchAKnots-web-0.10.0.zip`
 
 If the tag and the version in `Cargo.toml` don't match, the build stops and says so.
 

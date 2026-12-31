@@ -101,6 +101,21 @@ mod imp {
         // It's saved either way, so nothing is lost if no program opens it.
         let _ = started;
     }
+    /// The loom machine's settings, in a small file of the program's own.
+    fn machine_file() -> Option<PathBuf> {
+        let home = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let dir = home("APPDATA").or_else(|| Some(home("HOME")?.join(".config")))?;
+        Some(dir.join("BunchAKnots").join("loom-machine.txt"))
+    }
+    pub fn keep_machine(text: &str) {
+        if let Some(f) = machine_file() {
+            let _ = f.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(f, text);
+        }
+    }
+    pub fn kept_machine() -> Option<String> {
+        std::fs::read_to_string(machine_file()?).ok()
+    }
     pub fn keep(_: &str) {}
     pub fn kept() -> Option<String> {
         None
@@ -155,6 +170,7 @@ mod imp {
     pub type Place = String;
     /// The design's name in the browser's own storage.
     const KEEP: &str = "bunch-a-knots:design";
+    const MACHINE: &str = "bunch-a-knots:loom-machine";
     const ASIDE: &str = "bunch-a-knots:before-link";
 
     thread_local! {
@@ -221,6 +237,14 @@ mod imp {
     }
     pub fn kept() -> Option<String> {
         storage()?.get_item(KEEP).ok()?
+    }
+    pub fn keep_machine(text: &str) {
+        if let Some(s) = storage() {
+            let _ = s.set_item(MACHINE, text);
+        }
+    }
+    pub fn kept_machine() -> Option<String> {
+        storage()?.get_item(MACHINE).ok()?
     }
     /// The page's address, without what's after a #.
     pub fn page_address() -> Option<String> {

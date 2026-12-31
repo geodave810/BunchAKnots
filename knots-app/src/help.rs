@@ -31,6 +31,7 @@ const SAVING: &[&str] = &[
     "File > Save keeps your design in a small .knots file, and File > Open brings it back.",
     "File > Open a Share Link opens a design that someone sent you as a link.",
     "File > Save Image, Save GIF of It Being Made, and Save Cut List and Steps make files to show or send to others.",
+    "File > Save for Loom turns a woven hanging into passes for the 24-cord loom machine. You can go through it a pass at a time, see the back, and save the passes or G-code.",
 ];
 const SAVING_WEB: &[&str] = &[
     "Saved files go to your Downloads folder. This browser also remembers your last design for the next visit.",

@@ -3,7 +3,7 @@
 
 use crate::help::{self, Help};
 use crate::platform::{self, IS_WEB};
-use crate::{beads, library, link};
+use crate::{beads, library, link, loom_box};
 use eframe::egui::{self, Color32, RichText};
 use knots_core::gif::GifWriter;
 use knots_core::render::render;
@@ -103,6 +103,8 @@ pub struct KnotApp {
     samples: Vec<(&'static str, Vec<Design>)>,
     share: Option<Share>,
     help: Option<Help>,
+    /// The Save for Loom box is open.
+    loom: Option<loom_box::LoomBox>,
     /// The color being painted with, and whether the picture is out of date
     /// (big pieces wait until the mouse is let go).
     brush: u8,
@@ -170,6 +172,7 @@ impl KnotApp {
             samples,
             share: None,
             help: None,
+            loom: None,
             brush: 0,
             stale: false,
             waiting: None,
@@ -617,6 +620,9 @@ impl KnotApp {
                     ui.separator();
                     if item(ui, "Design Sheet to Print (PDF)…", "Ctrl+P") {
                         self.save_sheet();
+                    }
+                    if item(ui, "Save for Loom…", "") {
+                        self.loom = Some(loom_box::LoomBox::new());
                     }
                     if item(ui, "Save Image…", "") {
                         self.save_image();
@@ -2184,6 +2190,18 @@ impl eframe::App for KnotApp {
         }
         self.help = self.help.filter(|&h| help::show(ctx, h));
         self.share_box(ctx);
+        if let Some(mut b) = self.loom.take() {
+            let did = b.show(ctx, &mut self.design, self.inches);
+            if !matches!(did, loom_box::Did::Close) {
+                self.loom = Some(b);
+            }
+            if let loom_box::Did::Save(what, ext, text) = did {
+                if let Some(p) = self.pick(what, ext) {
+                    self.write(&p, text.as_bytes());
+                    self.loom = None;
+                }
+            }
+        }
         self.photo_box(ctx);
         if let Some(p) = self.pending.clone() {
             egui::Modal::new("unsaved".into()).show(ctx, |ui| {
