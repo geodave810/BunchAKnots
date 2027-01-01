@@ -191,6 +191,7 @@ fn instruction(s: &Section, n: usize, inches: bool) -> String {
             };
             let (a, b) = (color_name(s.rgb), color_name(s.rgb2));
             match s.shape {
+                Shape::Picture => format!("Weave the picture in {rows}, following the weaving chart. Give each patch of color a yarn of its own, and turn it back where the next color begins. {end}"),
                 _ if s.shape == Shape::Plain || n < 6 => format!("Weave {rows} of {a} yarn across all {n} cords. {end}"),
                 Shape::Slope => format!("Weave {rows} with two yarns, {a} on the left and {b} on the right. Move the place where they meet from the left side to the right, a cord or so at a time. {end}"),
                 _ => format!("Weave {rows} with three yarns: {b} in the middle, and a {a} one on each side. Change where they meet a little at a time, to make {shape}. {end}"),
@@ -664,6 +665,24 @@ impl Design {
                 Some(s) if self.loop_mm > s.bead_mm * 1.5 => r.notes.push(format!("The loop is {:.0} mm wide, so the {:.0} mm button or bead at the end could slip out. Make it about {:.0} mm.", self.loop_mm, s.bead_mm, s.bead_mm + 1.0)),
                 None => r.notes.push("A starting loop needs a button or a bead near the other end to fasten it.".into()),
                 _ => {}
+            }
+        }
+        for (i, s) in self.sections.iter().enumerate().filter(|(_, s)| s.pictured()) {
+            r.charts.push(format!("Weaving chart for section {}", i + 1));
+            r.charts
+                .push("How many cords each color crosses, counted from the left on every row.".into());
+            let mut at = 0;
+            for same in s.grid.chunk_by(|a, b| a == b) {
+                let runs = same[0].chunk_by(|a, b| a == b);
+                let list: Vec<String> = runs
+                    .map(|c| format!("{} {}", c.len(), color_name(s.paint[c[0] as usize])))
+                    .collect();
+                let rows = match same.len() {
+                    1 => format!("Row {}", at + 1),
+                    n => format!("Row {} to {}", at + 1, at + n),
+                };
+                r.charts.push(format!("{rows}: {}", list.join(", ")));
+                at += same.len();
             }
         }
         for (i, c) in &m.charts {

@@ -5,7 +5,7 @@
 //! down the cords row by row.
 
 use crate::design::Design;
-use crate::loom::{Item, Pass, Place, Plan, COLORS, CORDS, CORD_GAP_MM};
+use crate::loom::{Item, Pass, Place, Plan, ARMS, CHANGING, CORDS, CORD_GAP_MM};
 use crate::report::color_name;
 
 /// Distances in mm and degrees, from the CAD model. Speeds a second.
@@ -26,8 +26,8 @@ pub struct Machine {
     pub bare: f64,
     pub wheel_low: f64,
     pub wheel_high: f64,
-    pub clear: [f64; COLORS],
-    pub pick: [f64; COLORS],
+    pub clear: [f64; ARMS],
+    pub pick: [f64; ARMS],
     pub needle_speed: f64,
     pub lift_speed: f64,
     pub wheel_speed: f64,
@@ -43,6 +43,8 @@ pub struct Machine {
     pub wait: String,
     pub pause: String,
     pub message: String,
+    /// Waits for the moves to finish.
+    pub settle: String,
     pub end: String,
     pub each: bool,
 }
@@ -80,6 +82,7 @@ impl Default for Machine {
             wait: "G4 P{ms}".into(),
             pause: "M600".into(),
             message: String::new(),
+            settle: "M400".into(),
             end: "M400 | M281".into(),
             each: false,
         }
@@ -199,7 +202,7 @@ impl Machine {
     }
 
     /// The G-code words: name in the file, what it's called, and the text.
-    pub fn words(&mut self) -> [(&'static str, &'static str, &mut String); 10] {
+    pub fn words(&mut self) -> [(&'static str, &'static str, &mut String); 11] {
         [
             ("needle_axis", "Needle axis letter", &mut self.needle_axis),
             ("lift_axis", "Lift axis letter", &mut self.lift_axis),
@@ -210,6 +213,7 @@ impl Machine {
             ("wait", "Wait, {ms} or {s}", &mut self.wait),
             ("pause", "Pause for a person", &mut self.pause),
             ("message", "Show a message, {text}", &mut self.message),
+            ("settle", "Finish moving, before a yarn change", &mut self.settle),
             ("end", "At the end", &mut self.end),
         ]
     }
@@ -275,7 +279,7 @@ impl Machine {
 
     /// One pass, with the lift at `lift` before it and `next` after.
     fn moves(&self, p: &Pass, lift: f64, next: f64) -> Vec<Move> {
-        let k = p.color - 1;
+        let k = p.arm - 1;
         let mut v = vec![Move::Needle(0.0), Move::Wheel(self.clear[k])];
         for j in (0..p.back.len()).rev().filter(|&j| p.back[j]) {
             v.extend([
@@ -315,7 +319,7 @@ impl Machine {
         for i in &p.items {
             match i {
                 Item::Stop(_, Place::Between, mm) => at -= mm,
-                Item::Stop(..) => {}
+                Item::Stop(..) | Item::Change(_) => {}
                 Item::Pass(x) => {
                     colors += 1;
                     let more = later.next().is_some_and(|n| n.row == x.row);
@@ -430,16 +434,13 @@ pub fn gcode(p: &Plan, d: &Design, m: &Machine, part: Option<usize>) -> Result<S
         &mut t,
         "UNTESTED. Try it first with no yarn and a hand on the stop button.",
     );
-    for (k, c) in p.colors.iter().enumerate() {
-        say(
-            &mut t,
-            &format!("Color {}: {}, {:.1} m", k + 1, color_name(*c), p.yarn_m(k + 1, m)),
-        );
-    }
-    let pause = |t: &mut String, what: &str| {
-        say(t, &format!("STOP: {what}"));
+    let stop = |t: &mut String, what: &str| {
         word(t, &m.message.replace("{text}", &plain(what).replace('|', " ")));
         word(t, &m.pause);
+    };
+    let pause = |t: &mut String, what: &str| {
+        say(t, &format!("STOP: {what}"));
+        stop(t, what);
     };
     let parts = p.parts();
     let rows = match part {
@@ -451,6 +452,31 @@ pub fn gcode(p: &Plan, d: &Design, m: &Machine, part: Option<usize>) -> Result<S
         say(&mut t, &format!("Rows {} to {} of {} only", rows.0, rows.1, p.rows));
     }
     let going_on = part.is_some_and(|k| k > 0);
+    for (k, &c) in p.arms_at(rows.0).iter().enumerate() {
+        // Partway through, some of it has been used.
+        let long = match going_on {
+            true => String::new(),
+            false => format!(", {:.1} m", p.first_load_m(k + 1, m)),
+        };
+        let from = if going_on { "still has" } else { "starts with" };
+        say(
+            &mut t,
+            &format!("Arm {} {from} color {c}, {}{long}", k + 1, color_name(p.colors[c - 1])),
+        );
+    }
+    let mut changing = p.changes().filter(|c| (rows.0..=rows.1).contains(&c.row)).peekable();
+    if changing.peek().is_some() {
+        for c in changing {
+            say(
+                &mut t,
+                &format!("Before row {}: {} ({:.1} m)", c.row, p.say(c), c.yarn_m),
+            );
+        }
+        say(&mut t, "To change a yarn:");
+        for (k, s) in CHANGING.iter().enumerate() {
+            say(&mut t, &format!("{}. {s}", k + 1));
+        }
+    }
     if going_on {
         say(
             &mut t,
@@ -475,7 +501,7 @@ pub fn gcode(p: &Plan, d: &Design, m: &Machine, part: Option<usize>) -> Result<S
         word(&mut t, &m.home);
     }
     go(&mut t, Move::Needle(0.0));
-    let first = p.passes().nth(from).map_or(0, |x| x.color - 1);
+    let first = p.passes().nth(from).map_or(0, |x| x.arm - 1);
     go(&mut t, Move::Wheel(m.clear[first]));
     go(&mut t, Move::Lift(lifts[from].0));
     if !going_on {
@@ -513,6 +539,18 @@ pub fn gcode(p: &Plan, d: &Design, m: &Machine, part: Option<usize>) -> Result<S
                     say(&mut t, "Leave the loom on, and don't home it.");
                 }
             }
+            Item::Change(c) => {
+                if c.row < rows.0 || c.row > rows.1 {
+                    continue;
+                }
+                // The arm to change is turned clear, which shows which it is.
+                let what = format!("{} ({:.1} m)", p.say(c), c.yarn_m);
+                say(&mut t, &format!("STOP: {what}"));
+                go(&mut t, Move::Needle(0.0));
+                go(&mut t, Move::Wheel(m.clear[c.arm - 1]));
+                word(&mut t, &m.settle);
+                stop(&mut t, &what);
+            }
             Item::Pass(x) => {
                 row = x.row;
                 let (at, next) = lifts[done];
@@ -520,7 +558,10 @@ pub fn gcode(p: &Plan, d: &Design, m: &Machine, part: Option<usize>) -> Result<S
                 if row < rows.0 || row > rows.1 {
                     continue;
                 }
-                say(&mut t, &format!("Pass {done} of {total}, row {row}, color {}", x.color));
+                say(
+                    &mut t,
+                    &format!("Pass {done} of {total}, row {row}, color {}, arm {}", x.color, x.arm),
+                );
                 for v in m.moves(x, at, next) {
                     go(&mut t, v);
                 }
@@ -684,5 +725,35 @@ mod tests {
             let p = plan(&d, &m, false).unwrap();
             assert_eq!(m.lifts(&p, 4.0)[0].0, start);
         }
+    }
+
+    #[test]
+    fn yarn_changes() {
+        let m = Machine::default();
+        let c = |k: u8| [k * 50, 20, 200 - k * 40];
+        let mut hand = Section::new(Kind::Soumak);
+        hand.hand_mm = 20.0;
+        let mut d = small(Shape::Plain, 2);
+        let band = |k: u8| Section {
+            rgb: c(k),
+            ..d.sections[0].clone()
+        };
+        let v = vec![band(0), band(1), band(2), band(3), hand, band(4), band(0)];
+        d.sections = v;
+        let p = plan(&d, &m, false).unwrap();
+        let t = gcode(&p, &d, &m, None).unwrap();
+        let at = |t: &str, s: &str| t.find(s).unwrap_or_else(|| panic!("no {s}"));
+        // The handwork first, with its lift, then the yarn.
+        let stop = at(&t, "; STOP: Change yarn on arm 2");
+        assert!(at(&t, "STOP: By hand") < stop && stop < at(&t, "; Pass 9 of"));
+        let lines: Vec<&str> = t[stop..].lines().skip(1).take(5).collect();
+        assert_eq!(lines[..4], ["G1 X0.00 F6000", "G1 A-97.00 F5400", "M400", "M600"]);
+        assert_eq!(lines[4], "; Pass 9 of 12, row 9, color 5, arm 2");
+        // In parts, the change goes with the part that needs it.
+        let one = gcode(&p, &d, &m, Some(0)).unwrap();
+        assert!(!one.contains("Change yarn"));
+        let two = gcode(&p, &d, &m, Some(1)).unwrap();
+        assert!(two.contains("Arm 2 still has color 2") && two.contains("STOP: Change yarn on arm 2"));
+        assert!(!two.contains("G28"));
     }
 }

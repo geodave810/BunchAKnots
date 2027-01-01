@@ -437,10 +437,23 @@ pub enum Shape {
     Down,
     Diamond,
     Slope,
+    /// Any picture at all, from the section's grid: a color for each cord of
+    /// each row.
+    Picture,
 }
 
+/// Most colors in a woven picture.
+pub const MAX_YARNS: usize = 8;
+
 impl Shape {
-    pub const ALL: [Shape; 5] = [Shape::Plain, Shape::Up, Shape::Down, Shape::Diamond, Shape::Slope];
+    pub const ALL: [Shape; 6] = [
+        Shape::Plain,
+        Shape::Up,
+        Shape::Down,
+        Shape::Diamond,
+        Shape::Slope,
+        Shape::Picture,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Shape::Plain => "None, one color",
@@ -448,12 +461,13 @@ impl Shape {
             Shape::Down => "Triangle, point down",
             Shape::Diamond => "Diamond",
             Shape::Slope => "Slope",
+            Shape::Picture => "My own picture",
         }
     }
     /// Where one color ends and the next begins on a row of `count`, across
     /// `n` cords. Too few cords for a shape have none.
     pub fn edges(self, n: usize, row: usize, count: usize) -> Vec<usize> {
-        if n < 6 || self == Shape::Plain {
+        if n < 6 || matches!(self, Shape::Plain | Shape::Picture) {
             return vec![];
         }
         let most = ((n - 2) / 2) as f64;
@@ -483,6 +497,7 @@ impl Shape {
             Shape::Down => "down",
             Shape::Diamond => "diamond",
             Shape::Slope => "slope",
+            Shape::Picture => "picture",
         }
     }
 }
@@ -641,9 +656,85 @@ impl Section {
             ..Section::new(Kind::Friendship)
         }
     }
+    fn is_picture(&self) -> bool {
+        self.kind == Kind::Yarn && self.shape == Shape::Picture
+    }
+    /// Whether it's woven from a picture.
+    pub fn pictured(&self) -> bool {
+        self.is_picture() && !self.grid.is_empty() && !self.paint.is_empty()
+    }
+    /// The woven colors, and about how much there is of each.
+    pub fn woven_colors(&self) -> Vec<([u8; 3], u32)> {
+        match self.kind {
+            Kind::Yarn if self.pictured() => {
+                let mut v: Vec<_> = self.paint.iter().map(|&c| (c, 0)).collect();
+                for &c in self.grid.iter().flatten() {
+                    v[c as usize].1 += 1;
+                }
+                v.retain(|c| c.1 > 0);
+                v
+            }
+            Kind::Yarn if self.shape != Shape::Plain => vec![(self.rgb, self.count * 12), (self.rgb2, self.count * 12)],
+            Kind::Yarn => vec![(self.rgb, self.count * 24)],
+            _ => vec![],
+        }
+    }
+    /// Starts a picture `n` cords wide from a shape, to paint on.
+    pub fn start_picture(&mut self, from: Shape, n: usize) {
+        let rows = self.count.max(1) as usize;
+        self.paint = vec![self.rgb, self.rgb2];
+        if self.rgb == self.rgb2 {
+            self.paint.pop();
+        }
+        let second = self.paint.len() as u8 - 1;
+        self.grid = (0..rows)
+            .map(|r| {
+                let e = from.edges(n, r, rows);
+                let inside = |j: usize| e.first().is_some_and(|&a| j >= a) && e.get(1).is_none_or(|&b| j < b);
+                (0..n).map(|j| if inside(j) { second } else { 0 }).collect()
+            })
+            .collect();
+        self.shape = Shape::Picture;
+    }
+    /// Makes a woven picture `n` cords wide and as many rows as the section:
+    /// what's over is taken off both sides and the bottom.
+    fn fit_woven(&mut self, n: usize) {
+        if self.paint.is_empty() {
+            self.paint = vec![self.rgb];
+        }
+        if self.grid.is_empty() {
+            self.grid = vec![vec![0]];
+        }
+        let most = self.paint.len() as u8 - 1;
+        for row in &mut self.grid {
+            if row.is_empty() {
+                row.push(0);
+            }
+            row.iter_mut().for_each(|c| *c = (*c).min(most));
+            while row.len() > n {
+                if (row.len() - n) % 2 == 0 {
+                    row.remove(0);
+                } else {
+                    row.pop();
+                }
+            }
+            while row.len() < n {
+                if (n - row.len()) % 2 == 0 {
+                    row.insert(0, row[0]);
+                } else {
+                    row.push(row[row.len() - 1]);
+                }
+            }
+        }
+        let last = self.grid[self.grid.len() - 1].clone();
+        self.grid.resize(self.count.max(1) as usize, last);
+    }
     /// Makes the picture fit `n` cords: a ready-made one is drawn again, and
     /// your own keeps what fits.
     pub fn fit_picture(&mut self, n: usize) {
+        if self.is_picture() {
+            return self.fit_woven(n);
+        }
         if self.kind != Kind::Friendship || !(2..=friendship::MAX_WIDE).contains(&n) {
             return;
         }
@@ -678,6 +769,7 @@ impl Section {
     pub fn yarns(&mut self) -> Vec<&mut [u8; 3]> {
         match self.kind {
             Kind::BasketBase | Kind::BasketWeave | Kind::BasketTwine => vec![&mut self.rgb, &mut self.rgb2],
+            Kind::Yarn if self.pictured() => self.paint.iter_mut().collect(),
             Kind::Yarn if self.shape != Shape::Plain => vec![&mut self.rgb, &mut self.rgb2],
             Kind::Yarn | Kind::Soumak | Kind::Fringe => vec![&mut self.rgb],
             _ => vec![],
@@ -788,6 +880,8 @@ pub struct Design {
     pub adjust_pct: f64,
     /// For weaving it on the loom machine.
     pub loom: Loom,
+    /// What the pattern maker made it from, if it did (see `generate`).
+    pub recipe: String,
 }
 
 pub const CREAM: [u8; 3] = [232, 218, 190];
@@ -813,6 +907,7 @@ impl Default for Design {
             extra_pct: 10.0,
             adjust_pct: 0.0,
             loom: Loom::default(),
+            recipe: String::new(),
         }
     }
 }
@@ -905,6 +1000,7 @@ impl Design {
                     "Woven wall hanging",
                     "Desert sunset hanging",
                     "Fringed diamond hanging",
+                    "Little ugly sweater hanging",
                 ]),
             ),
             (
@@ -985,6 +1081,11 @@ impl Design {
             length_mm: mm,
             ..colored(Kind::Fringe, n, rgb)
         };
+        const UGLY_RED: [u8; 3] = [200, 16, 46];
+        const UGLY_GREEN: [u8; 3] = [19, 138, 54];
+        const UGLY_PINK: [u8; 3] = [255, 47, 146];
+        const UGLY_LIME: [u8; 3] = [164, 216, 0];
+        const UGLY_WHITE: [u8; 3] = [247, 244, 234];
         const WALNUT: [u8; 3] = [118, 78, 50];
         let base = |mm: f64, lean: f64, rgb: [u8; 3], rgb2: [u8; 3]| Section {
             rgb,
@@ -1335,6 +1436,25 @@ impl Design {
                     loose(70.0),
                 ],
             ),
+            Design {
+                cords: [UGLY_RED, UGLY_RED, UGLY_WHITE, UGLY_WHITE].repeat(6),
+                ..hanging(
+                    "Little ugly sweater hanging",
+                    vec![
+                        yarn(2, UGLY_LIME),
+                        yarn(2, UGLY_PINK),
+                        shaped(16, UGLY_LIME, Shape::Diamond, UGLY_PINK),
+                        yarn(2, UGLY_RED),
+                        shaped(12, UGLY_RED, Shape::Up, UGLY_GREEN),
+                        shaped(14, UGLY_RED, Shape::Up, UGLY_GREEN),
+                        yarn(2, UGLY_PINK),
+                        yarn(3, UGLY_LIME),
+                        fringe(1, UGLY_WHITE, 60.0, Shape::Down),
+                        fringe(1, UGLY_PINK, 60.0, Shape::Down),
+                        loose(70.0),
+                    ],
+                )
+            },
             basket(
                 "Round basket",
                 32,
@@ -1464,6 +1584,9 @@ impl Design {
             let l = self.loom;
             t += &format!("loom = {} {} {} {}\n", l.yarn_mm, l.row_mm, l.loose, l.catch as u8);
         }
+        if !self.recipe.is_empty() {
+            t += &format!("recipe = {}\n", self.recipe);
+        }
         for s in &self.sections {
             let (h, m) = (s.hanger, s.mat);
             let picture = if s.kind == Kind::RopeBowl {
@@ -1478,6 +1601,23 @@ impl Design {
                 format!(
                     " pot={} tall={} loose={} net={} spiral={} show_pot={}",
                     h.pot_mm, h.tall_mm, h.loose_mm, h.net, h.spiral as u8, h.show_pot as u8
+                )
+            } else if s.pictured() {
+                // Rows that are the same are written once.
+                let mut rows: Vec<(String, usize)> = vec![];
+                for r in &s.grid {
+                    let t: String = r.iter().map(|c| c.to_string()).collect();
+                    match rows.last_mut() {
+                        Some(l) if l.0 == t => l.1 += 1,
+                        _ => rows.push((t, 1)),
+                    }
+                }
+                let one = |(t, n): &(String, usize)| if *n == 1 { t.clone() } else { format!("{t}*{n}") };
+                let paint: Vec<String> = s.paint.iter().map(|&c| hex(c)).collect();
+                format!(
+                    " shape=picture paint={} grid={}",
+                    paint.join(","),
+                    rows.iter().map(one).collect::<Vec<_>>().join("/")
                 )
             } else if matches!(s.kind, Kind::Yarn | Kind::Fringe) {
                 format!(" shape={} color2={}", s.shape.key(), hex(s.rgb2))
@@ -1575,6 +1715,11 @@ impl Design {
                 "ends_mm" => num(val, 0.0, 2000.0).map(|v| d.ends_mm = v),
                 "extra_pct" => num(val, 0.0, 200.0).map(|v| d.extra_pct = v),
                 "adjust_pct" => num(val, -50.0, 200.0).map(|v| d.adjust_pct = v),
+                "recipe" => {
+                    // Written again, so that it's sure to be a good one.
+                    let r = crate::generate::Recipe::from_text(val);
+                    r.map(|r| d.recipe = r.to_text())
+                }
                 "loom" => match val.split_whitespace().collect::<Vec<_>>()[..] {
                     [y, r, l, c] => (|| {
                         d.loom = Loom {
@@ -1606,7 +1751,30 @@ impl Design {
                                 "preset" => {
                                     s.preset = Preset::ALL.into_iter().find(|x| x.key() == b).unwrap_or(Preset::Custom)
                                 }
-                                "paint" => s.paint = b.split(',').filter_map(hex).take(friendship::MAX_PAINT).collect(),
+                                "paint" => {
+                                    s.paint = b
+                                        .split(',')
+                                        .filter_map(hex)
+                                        .take(if k == Kind::Yarn {
+                                            MAX_YARNS
+                                        } else {
+                                            friendship::MAX_PAINT
+                                        })
+                                        .collect()
+                                }
+                                "grid" if k == Kind::Yarn => {
+                                    for r in b.split('/') {
+                                        let (r, times) = r.split_once('*').unwrap_or((r, "1"));
+                                        let row: Vec<u8> = r
+                                            .chars()
+                                            .take(MAX_CORDS)
+                                            .map(|c| c.to_digit(10).unwrap_or(0) as u8)
+                                            .collect();
+                                        let times = times.parse().unwrap_or(1).min(MAX_COUNT as usize);
+                                        s.grid.extend(std::iter::repeat_n(row, times));
+                                        s.grid.truncate(MAX_COUNT as usize);
+                                    }
+                                }
                                 "grid" => {
                                     s.grid = b
                                         .split('/')
@@ -1679,6 +1847,10 @@ impl Design {
             s.mat.bights = mat::near(s.mat.bights, s.mat.leads, mat::BIGHTS);
         }
         let n = d.cords.len();
+        d.sections
+            .iter_mut()
+            .filter(|s| s.is_picture())
+            .for_each(|s| s.fit_picture(n));
         for s in d.sections.iter_mut().filter(|s| s.kind == Kind::Friendship) {
             if s.paint.is_empty() || s.grid.is_empty() {
                 (s.paint, s.grid) = (vec![TEAL, CREAM], Preset::Chevron.grid(n, 2));

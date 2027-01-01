@@ -7,6 +7,8 @@
 //! - `relax`: pulls the cords snug without letting them pass through each other
 //! - `render`: draws the cords, with a depth for every pixel
 //! - `report`: finished size, cords to cut, and the written steps
+//! - `generate`: patterns for wall hangings, from a theme and a number
+//! - `motif`: the little pictures they're made with
 //! - `loom`: a hanging as passes for the loom machine
 //! - `machine`: the loom machine's own settings, its times and its G-code
 //! - `pdf`: the printed design sheet
@@ -15,10 +17,12 @@
 pub mod build;
 pub mod design;
 pub mod friendship;
+pub mod generate;
 pub mod gif;
 pub mod loom;
 pub mod machine;
 pub mod mat;
+pub mod motif;
 pub mod pdf;
 pub mod relax;
 pub mod render;

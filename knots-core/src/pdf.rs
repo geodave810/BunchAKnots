@@ -311,7 +311,14 @@ pub fn design_sheet(s: &Sheet) -> Vec<u8> {
     let mut charts = s.model.charts.iter();
     let mut drawn = false;
     for line in &r.charts {
-        if line.starts_with("Knot chart") {
+        if let Some(i) = line.strip_prefix("Weaving chart for section ") {
+            drawn = true;
+            if let Some(s) = i.parse::<usize>().ok().and_then(|i| d.sections.get(i - 1)) {
+                weaving_chart(&mut w, line, s);
+            }
+        } else if line.starts_with("How many cords") {
+            // The drawn chart shows that.
+        } else if line.starts_with("Knot chart") {
             w.heading(line);
             drawn = false;
         } else if !line.starts_with("Row ") {
@@ -339,6 +346,39 @@ pub fn design_sheet(s: &Sheet) -> Vec<u8> {
         );
     }
     assemble(&w.pages, page, s.jpeg, s.pixels)
+}
+
+/// A woven picture: a box for each cord of each row, in its color. The row's
+/// number is beside every fifth.
+fn weaving_chart(w: &mut Writer, title: &str, s: &crate::Section) {
+    let across = s.grid.first().map_or(1, Vec::len) as f64;
+    let cell = |w: &Writer| {
+        let cell = ((w.now.w - 20.0) / across).min(14.0);
+        (cell, (cell * 0.5).max(4.0))
+    };
+    // All in one column if it can be, or else from the top of one.
+    while w.now.y - 32.0 - cell(w).1 * (s.grid.len() as f64) < MARGIN + 14.0 && w.now.y < w.size.1 - MARGIN {
+        w.room(f64::MAX);
+    }
+    w.heading(title);
+    w.now.y -= 4.0;
+    for (r, row) in s.grid.iter().enumerate() {
+        w.room(cell(w).1 + 1.0);
+        let (cell, tall) = cell(w);
+        w.now.y -= tall;
+        let (x0, y) = (w.now.x + 18.0, w.now.y);
+        if (r + 1) % 5 == 0 || r == 0 {
+            w.put("0.4 g");
+            w.text_at(w.now.x, y, &(r + 1).to_string(), 7.0, false);
+        }
+        w.put("0.6 G 0.3 w");
+        for (k, &c) in row.iter().enumerate() {
+            w.fill(s.paint[c as usize]);
+            w.put(&format!("{:.1} {y:.1} {cell:.2} {tall:.2} re b", x0 + cell * k as f64));
+        }
+        w.put("0 g 0 G");
+    }
+    w.now.y -= 6.0;
 }
 
 /// The chart: a square on its corner for each knot, in its color, with the

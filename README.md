@@ -45,7 +45,9 @@ The first build downloads its libraries and takes several minutes. Versions are 
 
 **Celtic mats:** a **Celtic mat** is flat, for a coaster or a table mat. A **Turk's head** is a ring, as a flat coaster or a bracelet. Both are one cord going over and under itself, laid once or up to 6 times side by side. Only sizes that one cord can fill are offered, so the size buttons skip some numbers. A mat is a whole piece in itself, so it starts a new design. The steps give the order of overs and unders for laying the first cord.
 
-**Wall hangings:** hang the cords from a dowel, then add rows of separate yarn. **Woven yarn** goes over and under in one color, or with a triangle, diamond or slope in a second color. **Soumak braid** wraps the yarn into a raised line, and two rows look like a braid. **Knotted fringe** is short pieces tied on in rows and trimmed straight, slanting or to a point. They mix with any of the macramé knots. The yarn is drawn as thick as the cords, and the cut list adds it up by color.
+**Wall hangings:** hang the cords from a dowel, then add rows of separate yarn. **Woven yarn** goes over and under in one color, or with a triangle, diamond or slope in a second color, or as any picture you like (**Shape > My own picture**): paint it on a grid, one box for each cord of each row, in up to 8 colors. **Soumak braid** wraps the yarn into a raised line, and two rows look like a braid. **Knotted fringe** is short pieces tied on in rows and trimmed straight, slanting or to a point. They mix with any of the macramé knots. The yarn is drawn as thick as the cords, and the cut list adds it up by color.
+
+**Make a Pattern** (in the Patterns menu) makes wall hangings from a theme: seasons, holidays, nature, and geometric styles such as Southwestern, stained glass and Art Deco. It shows six at a time. Choose what's in it, the layout, colors, rows, symmetry, density, detail and border, or ask for six more. Each has a number, and the same number and choices always make the same pattern. The pattern is an ordinary design, so you can paint on it afterwards. Forty ready-made ones are in the same menu under **Seasons**, **Holidays**, **Nature** and **Geometric**. All of them fit the 24-cord loom.
 
 **Net bags:** a net worked in the round with square knots, from two ring handles (**Starts > On two ring handles**) or one hanging ring. It needs 16, 24, 32, 40 or 48 cords. Set the width lying flat, the height and the rows of net. The notes say how big the holes are.
 
@@ -74,7 +76,7 @@ The same program runs in a web browser, with no install. Designs are saved as do
 
 **Build it again after a change:** double-click `build_web.bat`. It works like the one in Bunch-a-Beads and makes a new `BunchAKnots-web-(version).zip` in the project folder. GitHub makes the same zip for every release. When updating the site, delete the old files in that folder first, because their names change with each build. To change the bar, links or wording round the program, edit `knots-app/index.html`.
 
-**Loom machine:** **File > Save for Loom** turns a hanging into passes for a 24-cord loom with 4 yarn colors, and shows the front and back a pass at a time. It gives the time and the yarn for each color, warns about loose yarn, and saves the passes as JSON or the machine's moves as G-code. The machine's distances, speeds and commands are settings. Nothing has been woven with it yet. The files are described in [docs/LOOM-FILE.md](docs/LOOM-FILE.md).
+**Loom machine:** **File > Save for Loom** turns a hanging into passes for a 24-cord loom with 4 yarn arms, stopping for a yarn change if there are more colors, and shows the front and back a pass at a time. It gives the time and the yarn for each color, warns about loose yarn, and saves the passes as JSON or the machine's moves as G-code. The machine's distances, speeds and commands are settings. Nothing has been woven with it yet. The files are described in [docs/LOOM-FILE.md](docs/LOOM-FILE.md).
 
 ## About the cord lengths
 Lengths are measured along the 3D model after the knots are pulled snug, plus the spare cord and loose ends you set. They have not been checked against tied pieces. Tie a short test piece first, compare, and put the difference in **My tying adjustment**.
@@ -88,6 +90,8 @@ knots-core/   no GUI and no dependencies, like beads-core
   build.rs    follows every cord through every section, and records the steps
   mat.rs      the path of the cord in a Celtic mat or a Turk's head
   friendship.rs works out the knots for a friendship picture
+  generate.rs patterns for wall hangings, from a theme and a number
+  motif.rs    the little pictures they're made with
   loom.rs     a hanging as passes for the loom machine
   machine.rs  the loom's own settings, its times and its G-code
   relax.rs    pulls the cords snug without letting them pass through each other
@@ -119,7 +123,7 @@ The settings are in `.github/workflows`:
    ```powershell
    git init
    git add .
-   git commit -m "Bunch-a-Knots 0.10.0"
+   git commit -m "Bunch-a-Knots 0.12.0"
    git branch -M main
    git remote add origin https://github.com/<your-name>/BunchAKnots.git
    git push -u origin main
@@ -130,14 +134,14 @@ The settings are in `.github/workflows`:
 1. Change `version` in `Cargo.toml`, build once so `Cargo.lock` follows, then commit and push.
 2. Tag it with the same number, with a `v` in front, and push the tag:
    ```powershell
-   git tag v0.10.0
-   git push origin v0.10.0
+   git tag v0.12.0
+   git push origin v0.12.0
    ```
 3. When the **Actions** tab is green, the **Releases** page has:
-   - `BunchAKnots-windows-0.10.0.zip`
-   - `BunchAKnots-linux-0.10.0.tar.gz`
-   - `BunchAKnots-macos-0.10.0.tar.gz`
-   - `BunchAKnots-web-0.10.0.zip`
+   - `BunchAKnots-windows-0.12.0.zip`
+   - `BunchAKnots-linux-0.12.0.tar.gz`
+   - `BunchAKnots-macos-0.12.0.tar.gz`
+   - `BunchAKnots-web-0.12.0.zip`
 
 If the tag and the version in `Cargo.toml` don't match, the build stops and says so.
 

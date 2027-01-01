@@ -5,12 +5,24 @@
 //! are pushed back, and lies hidden behind the others.
 
 use crate::build::YARN_GAP;
-use crate::design::{Design, Kind, Section};
+use crate::design::{Design, Kind, Section, Shape};
 use crate::machine::Machine;
 use crate::report::{color_name, size};
 
-/// Yarns loaded at once.
-pub const COLORS: usize = 4;
+/// Yarns loaded at once, one to an arm.
+pub const ARMS: usize = 4;
+/// Extra yarn for tying on after a change, and for the tail.
+const TIE_ON_M: f64 = 0.5;
+/// What to do when the loom stops for a yarn change.
+pub const CHANGING: [&str; 7] = [
+    "Cut the old yarn near its cone, behind the loom. Swap in the new cone.",
+    "Join the new yarn to the old one with tape or a small flat knot.",
+    "At the wheel arm, gently pull the old yarn until the new one has come through the guide, the slack weight, the middle of the wheel and both holes in the arm. If the join sticks, thread the new yarn by hand.",
+    "Cut the old yarn, leaving a 10 to 15 cm tail at the left edge of the weaving. Cut off the join too.",
+    "Tie the new end to the outermost cord on the left, right by the last row, with a 10 to 15 cm tail.",
+    "Check that the slack weight hangs in its loop, and that no yarn is crossed over another or caught on the needle.",
+    "Keep hands clear, then resume. Leave the motors on, and never home partway.",
+];
 pub const CORDS: usize = 24;
 /// The thickest yarn the loom takes.
 pub const MAX_YARN_MM: f64 = 2.5;
@@ -45,8 +57,10 @@ impl Default for Loom {
 pub struct Pass {
     /// From 1. The two passes of a two-color row have the same number.
     pub row: usize,
-    /// From 1 to 4.
+    /// From 1, in the order they're needed.
     pub color: usize,
+    /// The arm that holds it, from 1 to 4.
+    pub arm: usize,
     pub rgb: [u8; 3],
     /// The cords to push back, from the left.
     pub back: Vec<bool>,
@@ -111,7 +125,69 @@ pub fn handwork(d: &Design) -> Vec<Hand> {
 pub enum Item {
     /// Something to do by hand, where, and how much of the piece it takes up.
     Stop(String, Place, f64),
+    Change(Change),
     Pass(Pass),
+}
+
+/// A new yarn put on an arm, between two rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// The row it's needed for.
+    pub row: usize,
+    pub arm: usize,
+    pub remove: Option<usize>,
+    pub load: usize,
+    /// Enough until it comes off again, with some for tying on.
+    pub yarn_m: f64,
+}
+
+/// What's on the arms before the first row, and each change after: before
+/// which row, on which arm, what comes off and what goes on. All from 0.
+#[derive(Debug, Default, PartialEq)]
+struct Arms {
+    start: Vec<usize>,
+    changes: Vec<(usize, usize, Option<usize>, usize)>,
+}
+
+/// Works out which arm holds which color, from the colors in each row, with
+/// as few changes as can be. Fails with a row that has too many colors.
+fn arms(rows: &[Vec<usize>]) -> Result<Arms, usize> {
+    if let Some(r) = rows.iter().position(|r| r.len() > ARMS) {
+        return Err(r);
+    }
+    let mut on: [Option<usize>; ARMS] = [None; ARMS];
+    let mut out = Arms::default();
+    for &c in rows.iter().flatten() {
+        if out.start.len() < ARMS && !out.start.contains(&c) {
+            on[out.start.len()] = Some(c);
+            out.start.push(c);
+        }
+    }
+    for (at, row) in rows.iter().enumerate() {
+        for &c in row {
+            if on.contains(&Some(c)) {
+                continue;
+            }
+            // Needed again last, or never, and then the one that's sat longest.
+            let idle = |c: usize| {
+                rows[..at]
+                    .iter()
+                    .rev()
+                    .position(|r| r.contains(&c))
+                    .unwrap_or(usize::MAX)
+            };
+            let again = |c: usize| rows[at..].iter().position(|r| r.contains(&c)).unwrap_or(usize::MAX);
+            let arm = on.iter().position(Option::is_none).or_else(|| {
+                (0..ARMS)
+                    .filter(|&k| on[k].is_some_and(|c| !row.contains(&c)))
+                    .max_by_key(|&k| (on[k].map(again), on[k].map(idle), ARMS - k))
+            });
+            let Some(arm) = arm else { return Err(at) };
+            out.changes.push((at, arm, on[arm], c));
+            on[arm] = Some(c);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +195,8 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// The yarns, in the order they're needed.
     pub colors: Vec<[u8; 3]>,
+    /// The colors on arms 1 to 4 at the start.
+    pub start: Vec<usize>,
     pub cords: usize,
     pub rows: usize,
     /// From the first row to the last, with any handwork between.
@@ -139,6 +217,46 @@ impl Plan {
     pub fn stops(&self) -> usize {
         self.items.iter().filter(|i| matches!(i, Item::Stop(..))).count()
     }
+    pub fn changes(&self) -> impl Iterator<Item = &Change> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Change(c) => Some(c),
+            _ => None,
+        })
+    }
+    /// The color on each arm when a row is about to start, before any change
+    /// made for it.
+    pub fn arms_at(&self, row: usize) -> Vec<usize> {
+        let mut on = self.start.clone();
+        for c in self.changes().filter(|c| c.row < row) {
+            if c.arm > on.len() {
+                on.push(c.load);
+            } else {
+                on[c.arm - 1] = c.load;
+            }
+        }
+        on
+    }
+    /// How much of its first yarn an arm uses, in meters.
+    pub fn first_load_m(&self, arm: usize, m: &Machine) -> f64 {
+        let until = self.changes().find(|c| c.arm == arm).map_or(usize::MAX, |c| c.row);
+        let mine = |p: &&Pass| p.arm == arm && p.row < until;
+        self.passes().filter(mine).count() as f64 * m.yarn_m
+    }
+    /// A color's name, with its number if another has the same name.
+    pub fn name(&self, color: usize) -> String {
+        let name = color_name(self.colors[color - 1]);
+        match self.colors.iter().filter(|c| color_name(**c) == name).count() {
+            1 => name.into(),
+            _ => format!("{name} (color {color})"),
+        }
+    }
+    pub fn say(&self, c: &Change) -> String {
+        let on = self.name(c.load);
+        match c.remove {
+            Some(off) => format!("Change yarn on arm {}: take off {}, put on {on}", c.arm, self.name(off)),
+            None => format!("Put yarn on arm {}: {on}", c.arm),
+        }
+    }
     /// The rows between one lot of handwork and the next, first and last.
     pub fn parts(&self) -> Vec<(usize, usize)> {
         let mut v: Vec<(usize, usize)> = vec![];
@@ -146,6 +264,7 @@ impl Plan {
         for i in &self.items {
             match i {
                 Item::Stop(..) => fresh = true,
+                Item::Change(_) => {}
                 Item::Pass(p) if fresh => {
                     v.push((p.row, p.row));
                     fresh = false;
@@ -194,9 +313,17 @@ impl Plan {
         let mut pass = 0;
         let steps = self.items.iter().map(|i| match i {
             Item::Stop(say, place, mm) => format!(
-                "{{\"stop\": {}, \"where\": \"{}\", \"height_mm\": {mm:.1}}}",
+                "{{\"stop\": {}, \"kind\": \"hand\", \"where\": \"{}\", \"height_mm\": {mm:.1}}}",
                 quote(say),
                 place.key()
+            ),
+            Item::Change(c) => format!(
+                "{{\"stop\": {}, \"kind\": \"yarn\", \"arm\": {}, \"remove\": {}, \"load\": {}, \"yarn_m\": {:.1}, \"where\": \"between\", \"height_mm\": 0}}",
+                quote(&self.say(c)),
+                c.arm,
+                c.remove.map_or("null".into(), |r| r.to_string()),
+                c.load,
+                c.yarn_m
             ),
             Item::Pass(p) => {
                 pass += 1;
@@ -204,15 +331,18 @@ impl Plan {
                     .map(|j| if p.back.get(j) == Some(&true) { "1" } else { "0" })
                     .collect();
                 format!(
-                    "{{\"pass\": {pass}, \"row\": {}, \"color\": {}, \"cords\": [{}]}}",
+                    "{{\"pass\": {pass}, \"row\": {}, \"color\": {}, \"arm\": {}, \"cords\": [{}]}}",
                     p.row,
                     p.color,
+                    p.arm,
                     on.join(",")
                 )
             }
         });
+        let start = self.start.iter().enumerate();
+        let start = start.map(|(k, c)| format!("{{\"arm\": {}, \"color\": {c}}}", k + 1));
         format!(
-            "{{\n  \"format\": \"bunch-a-knots-loom\",\n  \"version\": 3,\n  \"name\": {},\n  \"cords_used\": {},\n  \"rows\": {},\n  \"passes\": {},\n  \"yarn_mm\": {},\n  \"row_mm\": {},\n  \"length_mm\": {:.1},\n  \"above_mm\": {:.1},\n  \"warnings\": {},\n  \"colors\": {},\n  \"steps\": {}\n}}\n",
+            "{{\n  \"format\": \"bunch-a-knots-loom\",\n  \"version\": 4,\n  \"name\": {},\n  \"cords_used\": {},\n  \"rows\": {},\n  \"passes\": {},\n  \"yarn_mm\": {},\n  \"row_mm\": {},\n  \"length_mm\": {:.1},\n  \"above_mm\": {:.1},\n  \"warnings\": {},\n  \"colors\": {},\n  \"yarn_changes\": {},\n  \"arms_at_start\": {},\n  \"steps\": {}\n}}\n",
             quote(&d.name),
             self.cords,
             self.rows,
@@ -223,6 +353,8 @@ impl Plan {
             self.above_mm,
             list(self.notes.iter().map(|n| quote(n)).collect()),
             list(colors.collect()),
+            self.changes().count(),
+            list(start.collect()),
             list(steps.collect())
         )
     }
@@ -381,14 +513,29 @@ pub fn plan(d: &Design, m: &Machine, inches: bool) -> Result<Plan, String> {
             // The shape itself is the part between the first edge and the next.
             let inside = |j: usize| edges.first().is_some_and(|&e| j >= e) && edges.get(1).is_none_or(|&e| j < e);
             let one = edges.is_empty() || s.rgb == s.rgb2;
-            let mut passes = Row::new();
-            for (rgb, shape) in [(s.rgb, false), (s.rgb2, true)] {
-                if one && shape {
-                    break;
+            // The colors of the row, and the one that shows at each cord.
+            let shown: Vec<[u8; 3]> = if s.pictured() {
+                // The loom's rows may be taller or shorter than the picture's.
+                let from = ((row as f64 + 0.5) * s.grid.len() as f64 / count as f64) as usize;
+                let from = &s.grid[from.min(s.grid.len() - 1)];
+                (0..n).map(|j| s.paint[from[j] as usize]).collect()
+            } else {
+                (0..n).map(|j| if !one && inside(j) { s.rgb2 } else { s.rgb }).collect()
+            };
+            let mut colors: Vec<[u8; 3]> = vec![];
+            let order = s.woven_colors().into_iter().map(|c| c.0);
+            for c in order.filter(|c| shown.contains(c)) {
+                if !colors.contains(&c) {
+                    colors.push(c);
                 }
-                let plain: Vec<bool> = (0..n)
-                    .map(|j| (j + shed) % 2 == 0 && (one || inside(j) == shape))
-                    .collect();
+            }
+            let mut passes = Row::new();
+            for rgb in colors {
+                let plain: Vec<bool> = (0..n).map(|j| (j + shed) % 2 == 0 && shown[j] == rgb).collect();
+                // It would be behind the cords all the way.
+                if !plain.contains(&true) {
+                    continue;
+                }
                 let mut back = plain.clone();
                 if set.catch {
                     catch_down(&mut back, set.loose.max(1) as usize, shed);
@@ -407,6 +554,7 @@ pub fn plan(d: &Design, m: &Machine, inches: bool) -> Result<Plan, String> {
                 p.items.push(Item::Pass(Pass {
                     row: p.rows,
                     color: color + 1,
+                    arm: 0,
                     rgb,
                     back,
                     caught,
@@ -415,12 +563,7 @@ pub fn plan(d: &Design, m: &Machine, inches: bool) -> Result<Plan, String> {
         }
     }
 
-    if p.colors.len() > COLORS {
-        return Err(format!(
-            "The loom holds {COLORS} yarn colors and the woven rows use {}. Make some of them the same under Cords.",
-            p.colors.len()
-        ));
-    }
+    load_arms(&mut p, m)?;
     // Handwork above the first row uses up some of the length, past what fits
     // in the bare cord there anyway.
     let lower = m.lower(p.above_mm);
@@ -452,14 +595,123 @@ pub fn plan(d: &Design, m: &Machine, inches: bool) -> Result<Plan, String> {
             n as f64 * gap
         ));
     }
+    let changes: Vec<&Change> = p.changes().collect();
+    if changes.len() > MANY {
+        notes.push(format!("That's a lot of yarn changes: {}.", changes.len()));
+    }
+    // Ones that were on an arm before.
+    let mut back: Vec<String> = vec![];
+    for (k, c) in changes.iter().enumerate() {
+        if p.start.contains(&c.load) || changes[..k].iter().any(|b| b.load == c.load) {
+            back.push(format!("{} at row {}", p.name(c.load), c.row));
+        }
+    }
+    if !back.is_empty() {
+        notes.push(format!("Put on again after being taken off: {}.", back.join(", ")));
+    }
     p.notes = notes;
     Ok(p)
+}
+
+/// More yarn changes than this gets a warning.
+const MANY: usize = 10;
+
+/// Gives every pass its arm, and puts in the yarn changes.
+fn load_arms(p: &mut Plan, m: &Machine) -> Result<(), String> {
+    let mut rows: Vec<Vec<usize>> = vec![vec![]; p.rows];
+    for x in p.passes() {
+        if !rows[x.row - 1].contains(&x.color) {
+            rows[x.row - 1].push(x.color);
+        }
+    }
+    let plan = arms(&rows).map_err(|r| {
+        format!(
+            "Row {} has {} colors. The loom has {ARMS} arms, so a row can't have more.",
+            r + 1,
+            rows[r].len()
+        )
+    })?;
+    let mut on = plan.start.clone();
+    let mut left = plan.changes.iter().enumerate().peekable();
+    let mut items = vec![];
+    for mut i in std::mem::take(&mut p.items) {
+        if let Item::Pass(x) = &mut i {
+            while let Some((k, &(row, arm, remove, load))) = left.next_if(|c| c.1 .0 < x.row) {
+                let off = plan.changes[k + 1..].iter().find(|c| c.1 == arm);
+                let until = off.map_or(rows.len(), |c| c.0);
+                let passes = rows[row..until].iter().filter(|r| r.contains(&load)).count();
+                items.push(Item::Change(Change {
+                    row: row + 1,
+                    arm: arm + 1,
+                    remove,
+                    load,
+                    yarn_m: passes as f64 * m.yarn_m + TIE_ON_M,
+                }));
+                match on.get_mut(arm) {
+                    Some(o) => *o = load,
+                    None => on.push(load),
+                }
+            }
+            x.arm = on.iter().position(|&c| c == x.color).unwrap_or(0) + 1;
+        }
+        items.push(i);
+    }
+    (p.items, p.start) = (items, plan.start);
+    Ok(())
+}
+
+/// Makes the closest woven colors the same until the arms can hold them all.
+/// The one that's used less takes the other's color. Two colors of one shape
+/// are kept apart, or the shape would be lost, unless there's no other way.
+pub fn fewer_colors(d: &mut Design) {
+    loop {
+        let mut used: Vec<([u8; 3], u32)> = vec![];
+        for (rgb, n) in d.sections.iter().flat_map(Section::woven_colors) {
+            match used.iter_mut().find(|u| u.0 == rgb) {
+                Some(u) => u.1 += n,
+                None => used.push((rgb, n)),
+            }
+        }
+        if used.len() <= ARMS {
+            return;
+        }
+        let far = |a: [u8; 3], b: [u8; 3]| {
+            let [r, g, b] = [0, 1, 2].map(|k| (a[k] as i64 - b[k] as i64).pow(2));
+            3 * r + 6 * g + 2 * b
+        };
+        let shares = |a, b| {
+            let pair = |s: &&Section| {
+                let c = s.woven_colors();
+                s.shape != Shape::Picture && c.iter().any(|c| c.0 == a) && c.iter().any(|c| c.0 == b)
+            };
+            d.sections.iter().any(|s| pair(&s))
+        };
+        // How far apart, which to keep and which to lose.
+        let mut best: Option<((bool, i64), [u8; 3], [u8; 3])> = None;
+        for (i, a) in used.iter().enumerate() {
+            for b in &used[i + 1..] {
+                let score = (shares(a.0, b.0), far(a.0, b.0));
+                if best.is_none_or(|(s, ..)| score < s) {
+                    let (keep, lose) = if a.1 >= b.1 { (a.0, b.0) } else { (b.0, a.0) };
+                    best = Some((score, keep, lose));
+                }
+            }
+        }
+        let Some((_, keep, lose)) = best else { return };
+        for s in d.sections.iter_mut().filter(|s| s.kind == Kind::Yarn) {
+            for c in s.yarns() {
+                if *c == lose {
+                    *c = keep;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::design::{Shape, CREAM};
+    use crate::design::CREAM;
 
     fn hanging(sections: Vec<Section>) -> Design {
         let mut d = Design {
@@ -483,7 +735,14 @@ mod tests {
             assert_eq!(p.rows, 12);
             for r in 1..=p.rows {
                 let of: Vec<_> = p.passes().filter(|x| x.row == r).collect();
-                assert_eq!(of.len(), if shape == Shape::Plain { 1 } else { 2 });
+                assert_eq!(
+                    of.len(),
+                    if matches!(shape, Shape::Plain | Shape::Picture) {
+                        1
+                    } else {
+                        2
+                    }
+                );
                 for j in 0..24 {
                     let over = of.iter().filter(|x| x.back[j]).count();
                     assert_eq!(over, (j + r) % 2, "{shape:?} row {r} cord {j}");
@@ -538,9 +797,6 @@ mod tests {
         let rows = |n: u8| (0..n).map(|i| yarn(c(i % 5), Shape::Plain, 2)).collect();
         let m = Machine::default();
         assert!(plan(&hanging(rows(4)), &m, false).is_ok());
-        assert!(plan(&hanging(rows(5)), &m, false)
-            .unwrap_err()
-            .contains("4 yarn colors"));
         assert!(plan(&hanging(vec![yarn(CREAM, Shape::Plain, 55)]), &m, false).is_ok());
         assert!(plan(&hanging(vec![yarn(CREAM, Shape::Plain, 56)]), &m, false).is_err());
     }
@@ -550,6 +806,7 @@ mod tests {
         let pass = |row: usize, cords: &str| Pass {
             row,
             color: 1,
+            arm: 1,
             rgb: CREAM,
             back: cords.chars().map(|c| c == '1').collect(),
             caught: vec![false; cords.len()],
@@ -574,7 +831,12 @@ mod tests {
         assert!(plan(&diamond, &m, false).unwrap_err().contains("handwork above"));
         let big = diamond.sections.iter_mut().find(|s| s.shape == Shape::Diamond).unwrap();
         big.count -= 8;
-        for d in [get("Woven wall hanging"), get("Desert sunset hanging"), diamond] {
+        for d in [
+            get("Woven wall hanging"),
+            get("Desert sunset hanging"),
+            get("Little ugly sweater hanging"),
+            diamond,
+        ] {
             let p = plan(&d, &m, false).unwrap();
             let t = p.json(&d, &m);
             for l in t.lines().filter(|l| l.contains("\"pass\"")) {
@@ -582,6 +844,132 @@ mod tests {
             }
             assert!(crate::machine::gcode(&p, &d, &m, None).is_ok(), "{}", d.name);
         }
+    }
+
+    const C: [[u8; 3]; 6] = [
+        [200, 0, 0],
+        [0, 200, 0],
+        [0, 0, 200],
+        [200, 200, 0],
+        [0, 200, 200],
+        [90, 40, 10],
+    ];
+
+    /// Follows the arms from the start through every change.
+    fn follow(p: &Plan) {
+        let mut on = p.start.clone();
+        let mut row = 0;
+        for i in &p.items {
+            match i {
+                Item::Change(c) => {
+                    assert_eq!(c.remove, on.get(c.arm - 1).copied());
+                    assert_eq!(c.row, row + 1, "only between rows");
+                    on[c.arm - 1] = c.load;
+                }
+                Item::Pass(x) => {
+                    assert_eq!(on[x.arm - 1], x.color);
+                    assert_eq!(p.colors[x.color - 1], x.rgb);
+                    row = x.row;
+                }
+                Item::Stop(..) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn four_colors_need_no_change() {
+        let bands = [0, 1, 2, 3, 0, 2].map(|k| yarn(C[k], Shape::Plain, 3));
+        let p = plan(&hanging(bands.into()), &Machine::default(), false).unwrap();
+        assert_eq!((p.changes().count(), p.start.clone()), (0, vec![1, 2, 3, 4]));
+        assert!(p.passes().all(|x| x.arm == x.color));
+    }
+
+    #[test]
+    fn six_bands_need_two_changes() {
+        let bands = C.map(|c| yarn(c, Shape::Plain, 3));
+        let m = Machine::default();
+        let d = hanging(bands.into());
+        let p = plan(&d, &m, false).unwrap();
+        follow(&p);
+        let c: Vec<_> = p.changes().map(|c| (c.row, c.arm, c.remove, c.load)).collect();
+        assert_eq!(c, [(13, 1, Some(1), 5), (16, 2, Some(2), 6)]);
+        // Three passes, and some to tie it on.
+        assert!((p.changes().next().unwrap().yarn_m - 2.3).abs() < 1e-9);
+        assert!(p
+            .json(&d, &m)
+            .contains("\"kind\": \"yarn\", \"arm\": 1, \"remove\": 1, \"load\": 5"));
+        assert_eq!(p.arms_at(13), [1, 2, 3, 4]);
+        assert_eq!(p.arms_at(16), [5, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_color_that_comes_back() {
+        // Every color is needed again, so one has to go and come back.
+        let bands = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4].map(|k| yarn(C[k], Shape::Plain, 2));
+        let p = plan(&hanging(bands.into()), &Machine::default(), false).unwrap();
+        follow(&p);
+        // The fourth goes, as it's needed again last.
+        assert_eq!(p.changes().next().unwrap().remove, Some(4));
+        assert_eq!(p.changes().count(), 2);
+        assert!(p.notes.iter().any(|n| n.starts_with("Put on again")));
+    }
+
+    #[test]
+    fn a_row_with_five_colors() {
+        assert_eq!(arms(&[vec![1], vec![1, 2, 3, 4, 5]]), Err(1));
+        assert!(arms(&[vec![1, 2, 3, 4], vec![2, 3, 4, 5]]).is_ok());
+    }
+
+    #[test]
+    fn a_change_never_splits_a_row() {
+        let mut v = vec![];
+        for k in 0..12 {
+            let mut s = yarn(C[k % 6], Shape::Slope, 4);
+            s.rgb2 = C[(k * 5 + 2) % 6];
+            v.push(s);
+        }
+        follow(&plan(&hanging(v), &Machine::default(), false).unwrap());
+    }
+
+    #[test]
+    fn a_picture_is_one_pass_for_each_color() {
+        let mut s = yarn(C[0], Shape::Picture, 3);
+        s.paint = C[..4].to_vec();
+        // A single cord's width shows only on the rows that go over it.
+        s.grid = vec![
+            [vec![0; 10], vec![1; 14]].concat(),
+            [vec![0; 10], vec![3], vec![2; 13]].concat(),
+            [vec![0; 10], vec![3], vec![2; 13]].concat(),
+        ];
+        let d = hanging(vec![s]);
+        let p = plan(&d, &Machine::default(), false).unwrap();
+        follow(&p);
+        let of = |r: usize| p.passes().filter(|x| x.row == r).map(|x| x.rgb).collect::<Vec<_>>();
+        assert_eq!(
+            (of(1), of(2), of(3)),
+            (vec![C[0], C[1]], vec![C[0], C[2]], vec![C[0], C[2], C[3]])
+        );
+        for r in 1..=3 {
+            for j in 0..24 {
+                let over = p.passes().filter(|x| x.row == r && x.back[j]).count();
+                assert_eq!(over, (j + r) % 2);
+            }
+        }
+        assert_eq!(Design::from_text(&d.to_text()).unwrap(), (d, 0));
+    }
+
+    #[test]
+    fn only_four_colors() {
+        let mut v = C.map(|c| yarn(c, Shape::Plain, 4)).to_vec();
+        // Close to red, but it makes a shape on it.
+        let mut s = yarn(C[0], Shape::Diamond, 10);
+        s.rgb2 = [210, 10, 0];
+        v.push(s);
+        let mut d = hanging(v);
+        fewer_colors(&mut d);
+        let p = plan(&d, &Machine::default(), false).unwrap();
+        assert_eq!((p.colors.len(), p.changes().count()), (4, 0));
+        assert_ne!(d.sections[6].rgb, d.sections[6].rgb2);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use crate::help::{self, Help};
 use crate::platform::{self, IS_WEB};
-use crate::{beads, library, link, loom_box};
+use crate::{beads, library, link, loom_box, maker};
 use eframe::egui::{self, Color32, RichText};
 use knots_core::gif::GifWriter;
 use knots_core::render::render;
@@ -108,6 +108,10 @@ pub struct KnotApp {
     /// The color being painted with, and whether the picture is out of date
     /// (big pieces wait until the mouse is let go).
     brush: u8,
+    /// Painting a woven picture does both sides at once.
+    both_sides: bool,
+    /// The Make a Pattern box.
+    maker: Option<maker::Maker>,
     stale: bool,
     waiting: Option<Design>,
     status: String,
@@ -125,7 +129,8 @@ impl KnotApp {
             s.visuals.widgets.noninteractive.fg_stroke.color = ink;
             s.visuals.widgets.inactive.fg_stroke.color = ink;
         });
-        let samples = Design::sample_groups();
+        let mut samples = Design::sample_groups();
+        samples.extend(knots_core::generate::collections());
         let mut design = samples
             .iter()
             .flat_map(|g| &g.1)
@@ -174,6 +179,8 @@ impl KnotApp {
             help: None,
             loom: None,
             brush: 0,
+            both_sides: false,
+            maker: None,
             stale: false,
             waiting: None,
             status: "Drag the picture to turn it. The Patterns menu has more designs.".into(),
@@ -657,8 +664,20 @@ impl KnotApp {
                     }
                 });
                 ui.menu_button("Patterns", |ui| {
+                    let make = ui
+                        .button("Make a Pattern…")
+                        .on_hover_text("New wall hangings from a theme: seasons, holidays, nature and shapes");
+                    if make.clicked() {
+                        self.maker = Some(maker::Maker::new(&self.design));
+                        ui.close_menu();
+                    }
+                    ui.separator();
                     let mut chosen = None;
                     for (group, list) in &self.samples {
+                        // The themes come after the kinds of things to make.
+                        if *group == knots_core::generate::GROUPS[0].0 {
+                            ui.separator();
+                        }
                         ui.menu_button(*group, |ui| {
                             for d in list {
                                 if ui.button(&d.name).clicked() {
@@ -1316,7 +1335,14 @@ impl KnotApp {
                         .selected_text(s.shape.label())
                         .show_ui(ui, |ui| {
                             for x in Shape::ALL {
-                                ui.selectable_value(&mut s.shape, x, x.label());
+                                if ui.selectable_label(s.shape == x, x.label()).clicked() && s.shape != x {
+                                    // A picture starts from the shape there was,
+                                    // or is the one from before.
+                                    if x == Shape::Picture && (s.grid.is_empty() || s.paint.is_empty()) {
+                                        s.start_picture(s.shape, n);
+                                    }
+                                    s.shape = x;
+                                }
                             }
                         });
                     ui.end_row();
@@ -1358,13 +1384,13 @@ impl KnotApp {
                     ui.color_edit_button_srgb(&mut s.rgb);
                     ui.end_row();
                 }
-                let plain = s.kind == Kind::Beads && s.photo.is_none() || s.kind.with_yarn();
+                let plain = s.kind == Kind::Beads && s.photo.is_none() || s.kind.with_yarn() && !s.pictured();
                 if plain || matches!(s.kind, Kind::Wrap | Kind::Button | Kind::Sliding | Kind::Hanger) {
                     ui.label(if s.kind == Kind::Hanger { "Pot color" } else { "Color" });
                     ui.color_edit_button_srgb(&mut s.rgb);
                     ui.end_row();
                 }
-                if s.kind == Kind::Yarn && s.shape != Shape::Plain {
+                if s.kind == Kind::Yarn && !matches!(s.shape, Shape::Plain | Shape::Picture) {
                     ui.label("Second color");
                     ui.color_edit_button_srgb(&mut s.rgb2);
                     ui.end_row();
@@ -1395,11 +1421,15 @@ impl KnotApp {
         if kind == Kind::Friendship && !few {
             self.picture_editor(ui, i);
         }
+        let pictured = self.design.sections[i].pictured();
+        if pictured {
+            self.weaving_editor(ui, i);
+        }
         let how = ui
             .button("Show Me How")
             .on_hover_text("Watch this section being made, a step at a time")
             .clicked();
-        if !matches!(kind, Kind::Button | Kind::BasketBase | Kind::BasketBorder) && !kind.whole() {
+        if !matches!(kind, Kind::Button | Kind::BasketBase | Kind::BasketBorder) && !kind.whole() && !pictured {
             ui.horizontal(|ui| {
                 ui.label(if kind.basket() {
                     "Make the basket"
@@ -1623,6 +1653,105 @@ impl KnotApp {
         if suit {
             self.design.suit_cords(i);
         }
+    }
+
+    /// The grid of a woven picture: a box for each cord of each row, about the
+    /// shape it is when it's woven.
+    fn weaving_editor(&mut self, ui: &mut egui::Ui, i: usize) {
+        let s = &mut self.design.sections[i];
+        let fill = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Paint with");
+            for (k, &c) in s.paint.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                ui.painter().circle_filled(r.center(), 10.0, fill(c));
+                if self.brush as usize == k {
+                    let ring = egui::Stroke::new(2.0_f32, Color32::from_rgb(40, 90, 200));
+                    ui.painter().circle_stroke(r.center(), 12.0, ring);
+                }
+                if resp.clicked() {
+                    self.brush = k as u8;
+                }
+            }
+            self.brush = self.brush.min(s.paint.len() as u8 - 1);
+            ui.spacing_mut().interact_size = egui::vec2(26.0, 22.0);
+            ui.color_edit_button_srgb(&mut s.paint[self.brush as usize])
+                .on_hover_text("Change this color");
+            if s.paint.len() < knots_core::design::MAX_YARNS && ui.button("+").on_hover_text("Add a color").clicked() {
+                let more = [
+                    [190, 34, 44],
+                    [222, 168, 48],
+                    [30, 132, 136],
+                    [246, 243, 234],
+                    [34, 48, 92],
+                    [46, 116, 62],
+                    [226, 118, 36],
+                    [108, 62, 142],
+                ];
+                if let Some(c) = more.into_iter().find(|c| !s.paint.contains(c)) {
+                    s.paint.push(c);
+                    self.brush = s.paint.len() as u8 - 1;
+                }
+            }
+            if s.paint.len() > 1 && ui.button("−").on_hover_text("Take this color out").clicked() {
+                let k = self.brush;
+                s.paint.remove(k as usize);
+                for c in s.grid.iter_mut().flatten() {
+                    *c = if *c == k { 0 } else { *c - (*c > k) as u8 };
+                }
+                self.brush = 0;
+            }
+        });
+        let (rows, n) = (s.grid.len(), s.grid[0].len());
+        let cell = egui::vec2((ui.available_width() / n as f32).min(18.0), 0.0);
+        let cell = egui::vec2(cell.x, (cell.x * 0.48).max(5.0));
+        let size = egui::vec2(cell.x * n as f32, cell.y * rows as f32);
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        if let Some(p) = resp.interact_pointer_pos() {
+            // All the way from where the mouse was, so a quick stroke has no gaps.
+            let from = p - if resp.drag_started() {
+                egui::Vec2::ZERO
+            } else {
+                resp.drag_delta()
+            };
+            for k in 0..=24 {
+                let q = (from + (p - from) * (k as f32 / 24.0) - rect.min) / cell;
+                if q.x < 0.0 || q.y < 0.0 {
+                    continue;
+                }
+                let (c, r) = (q.x as usize, q.y as usize);
+                if let Some(row) = s.grid.get_mut(r).filter(|_| c < n) {
+                    row[c] = self.brush;
+                    if self.both_sides {
+                        row[n - 1 - c] = self.brush;
+                    }
+                }
+            }
+        }
+        let paint = ui.painter();
+        paint.rect_filled(rect, 0.0, Color32::from_rgb(120, 118, 114));
+        for (r, row) in s.grid.iter().enumerate() {
+            for (k, &c) in row.iter().enumerate() {
+                let at = rect.min + egui::vec2(cell.x * k as f32, cell.y * r as f32);
+                let b = egui::Rect::from_min_size(at, cell);
+                paint.rect_filled(b.shrink(0.35), 0.0, fill(s.paint[(c as usize).min(s.paint.len() - 1)]));
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.both_sides, "Both sides")
+                .on_hover_text("Paint the left and right halves alike");
+            if ui
+                .button("Fill")
+                .on_hover_text("Paint the whole picture this color")
+                .clicked()
+            {
+                s.grid.iter_mut().flatten().for_each(|c| *c = self.brush);
+            }
+            if ui.button("Flip").on_hover_text("Turn it upside down").clicked() {
+                s.grid.reverse();
+            }
+        });
+        ui.add_space(4.0);
     }
 
     /// The colors of the weavers or yarn, each once. Changing one changes it in
@@ -2195,6 +2324,9 @@ impl eframe::App for KnotApp {
             if !matches!(did, loom_box::Did::Close) {
                 self.loom = Some(b);
             }
+            if matches!(did, loom_box::Did::Changed) {
+                self.rebuild();
+            }
             if let loom_box::Did::Save(what, ext, text) = did {
                 if let Some(p) = self.pick(what, ext) {
                     self.write(&p, text.as_bytes());
@@ -2203,6 +2335,13 @@ impl eframe::App for KnotApp {
             }
         }
         self.photo_box(ctx);
+        if let Some(mut m) = self.maker.take() {
+            match m.show(ctx, self.inches) {
+                maker::Did::Nothing => self.maker = Some(m),
+                maker::Did::Close => {}
+                maker::Did::Use(d) => self.ask(Pending::Start(d), ctx),
+            }
+        }
         if let Some(p) = self.pending.clone() {
             egui::Modal::new("unsaved".into()).show(ctx, |ui| {
                 ui.heading("Save your changes first?");

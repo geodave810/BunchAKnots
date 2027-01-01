@@ -10,6 +10,8 @@ use std::rc::Rc;
 pub enum Did {
     Nothing,
     Close,
+    /// The design's colors, so it has to be drawn again.
+    Changed,
     /// What kind of file, its ending, and what's in it.
     Save(&'static str, &'static str, String),
 }
@@ -35,6 +37,8 @@ pub struct LoomBox {
     follow: bool,
     back: bool,
     settings: bool,
+    /// Asked for only as many colors as there are arms.
+    fewer: bool,
     problem: String,
 }
 
@@ -66,6 +70,7 @@ impl LoomBox {
             follow: false,
             back: false,
             settings: false,
+            fewer: false,
             problem: String::new(),
         }
     }
@@ -119,7 +124,7 @@ impl LoomBox {
                 if let Ok(p) = &*plan {
                     if ui
                         .button("Save Passes (JSON)…")
-                        .on_hover_text("Every pass: its number, color and 24 values")
+                        .on_hover_text("Every pass: its number, color, arm and 24 values")
                         .clicked()
                     {
                         did = Did::Save("Loom passes", "json", p.json(d, &self.machine));
@@ -140,6 +145,10 @@ impl LoomBox {
                 }
             });
         });
+        if std::mem::take(&mut self.fewer) {
+            loom::fewer_colors(d);
+            did = Did::Changed;
+        }
         if r.should_close() && matches!(did, Did::Nothing) {
             did = Did::Close;
         }
@@ -233,8 +242,8 @@ impl LoomBox {
         let total = p.passes().count();
         let minutes = (self.machine.seconds(p, d.loom.row_mm) / 60.0).ceil();
         let stops = match p.stops() {
-            1 => "1 stop".into(),
-            n => format!("{n} stops"),
+            1 => "1 handwork stop".into(),
+            n => format!("{n} handwork stops"),
         };
         ui.label(
             RichText::new(format!(
@@ -245,12 +254,15 @@ impl LoomBox {
             .strong(),
         )
         .on_hover_text("The time is worked out from the speeds in the machine settings. It leaves out the stops.");
+        let changes = p.changes().count();
         ui.horizontal_wrapped(|ui| {
             for (k, c) in p.colors.iter().enumerate() {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
                 ui.painter().rect_filled(r, 2.0, ink(*c));
+                // With no changes, each color has an arm of its own.
+                let arm = if changes == 0 { "Arm " } else { "" };
                 ui.label(format!(
-                    "{}. {}, {}",
+                    "{arm}{}. {}, {}",
                     k + 1,
                     color_name(*c),
                     yarn(p.yarn_m(k + 1, &self.machine), inches)
@@ -258,6 +270,33 @@ impl LoomBox {
                 ui.add_space(6.0);
             }
         });
+        if changes > 0 {
+            let s = if changes == 1 { "" } else { "s" };
+            let rows: Vec<String> = p.changes().map(|c| c.row.to_string()).collect();
+            let start: Vec<String> = (1..)
+                .zip(&p.start)
+                .map(|(k, &c)| format!("arm {k} {}", p.name(c)))
+                .collect();
+            ui.label(format!(
+                "{changes} yarn change{s}, before row{s} {}. Starts with {}.",
+                rows.join(", "),
+                start.join(", ")
+            ));
+            if ui
+                .button("Use Only 4 Colors")
+                .on_hover_text(
+                    "Makes the closest woven colors the same, so the loom needn't stop. Undo brings them back.",
+                )
+                .clicked()
+            {
+                self.fewer = true;
+            }
+            egui::CollapsingHeader::new("How to change a yarn").show(ui, |ui| {
+                for (k, s) in loom::CHANGING.iter().enumerate() {
+                    ui.label(format!("{}. {s}", k + 1));
+                }
+            });
+        }
         for n in &p.notes {
             ui.colored_label(WARN, n);
         }
@@ -319,7 +358,7 @@ impl LoomBox {
                 (self.since, self.follow) = (now, true);
                 self.at += 1;
                 // It waits at a stop, as the loom does.
-                self.playing = self.at < all && !matches!(p.items[self.at - 1], Item::Stop(..));
+                self.playing = self.at < all && matches!(p.items[self.at - 1], Item::Pass(_));
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
         }
@@ -327,15 +366,16 @@ impl LoomBox {
         let text = match self.at.checked_sub(1).map(|k| &p.items[k]) {
             None => "Nothing woven yet.".into(),
             Some(Item::Stop(what, ..)) => format!("Stop. {what}."),
+            Some(Item::Change(c)) => format!("Stop. {}.", p.say(c)),
             Some(Item::Pass(x)) => {
                 let on: Vec<String> = (0..p.cords)
                     .filter(|&j| x.back[j])
                     .map(|j| (j + 1).to_string())
                     .collect();
                 format!(
-                    "Pass {done}, row {}, color {} ({}). Cords pushed back: {}",
+                    "Pass {done}, row {}, arm {} ({}). Cords pushed back: {}",
                     x.row,
-                    x.color,
+                    x.arm,
                     color_name(x.rgb),
                     on.join(" ")
                 )
@@ -415,12 +455,13 @@ fn runs(n: usize, on: impl Fn(usize) -> bool, mut band: impl FnMut(usize, usize)
 fn picture(ui: &mut egui::Ui, d: &Design, p: &Plan, at: usize, back: bool, follow: bool) {
     enum Line<'a> {
         Row(Vec<(usize, &'a Pass)>),
-        Stop(usize, &'a str),
+        Stop(usize, String),
     }
     let mut lines: Vec<Line> = vec![];
     for (k, i) in p.items.iter().enumerate() {
         match i {
-            Item::Stop(s, ..) => lines.push(Line::Stop(k, s)),
+            Item::Stop(s, ..) => lines.push(Line::Stop(k, s.clone())),
+            Item::Change(c) => lines.push(Line::Stop(k, p.say(c))),
             Item::Pass(x) => match lines.last_mut() {
                 Some(Line::Row(v)) if v[0].1.row == x.row => v.push((k, x)),
                 _ => lines.push(Line::Row(vec![(k, x)])),

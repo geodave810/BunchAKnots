@@ -7,6 +7,7 @@ mod help;
 mod library;
 mod link;
 mod loom_box;
+mod maker;
 mod platform;
 
 /// The desktop program.

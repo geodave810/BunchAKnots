@@ -12,6 +12,7 @@ pub enum Help {
 
 const START: &[&str] = &[
     "Pick a type from the Patterns menu, and then a pattern. Each one is a complete piece that you can follow as it is or change. For an empty page, use File > New.",
+    "Patterns > Make a Pattern makes new wall hangings from a theme, such as a season or a holiday. Click the one you like and press Use This One. To change it, paint on the grid under Woven yarn.",
     "Under Cords, set how many cords there are and their colors, thickness and kind. The colors of weavers and yarn are there too; to change them in one section only, choose that section.",
     "Under Sections, press + Add a section to put in a weave, knot or bead. Sections are worked from the top down, and baskets from the base up. Click one to change its size, move it, copy it or delete it.",
     "Press Show Me How to see the chosen section being made, or Watch it being made to see the whole piece.",

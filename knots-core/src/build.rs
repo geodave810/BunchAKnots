@@ -1168,6 +1168,147 @@ impl Builder {
         self.y += 0.9 * d;
     }
 
+    /// Rows of yarn that make a picture. Each patch of a color has its own
+    /// yarn, going back and forth, which slips behind a cord or two where the
+    /// edge of its patch moves.
+    fn picture(&mut self, s: &Section) {
+        struct Yarn {
+            id: usize,
+            color: u8,
+            /// From its first cord up to its last, on the row before.
+            at: (usize, usize),
+        }
+        let (d, n) = (self.d, self.n);
+        const P: f64 = 1.0;
+        self.yarn_start();
+        self.job = Use::Weave;
+        let count = s.grid.len();
+        let mut live: Vec<Yarn> = vec![];
+        // Which way an end lies at the back, so that it doesn't stick out.
+        let tucked = move |j: f64, sg: f64| {
+            if (0.0..n as f64 - 0.5).contains(&(j + sg * 1.4)) {
+                sg
+            } else {
+                -sg
+            }
+        };
+        // Takes a yarn's end to the back, after a row that went right or left.
+        let finish = |b: &mut Builder, w: &Yarn, right: bool, y: f64| {
+            let (j, sg) = if right {
+                (w.at.1 as f64 - 1.0, -1.0)
+            } else {
+                (w.at.0 as f64, 1.0)
+            };
+            b.to(w.id, b.post(j) - sg * 0.8, y, -0.9);
+            let sg = tucked(j, sg);
+            b.to(w.id, b.post(j + sg * 0.5), y, -1.75);
+            b.to(w.id, b.post(j + sg * 1.4), y, -1.85);
+        };
+        for (r, row) in s.grid.iter().enumerate() {
+            let right = r % 2 == 0;
+            let sg = if right { 1.0 } else { -1.0 };
+            let mut runs: Vec<(usize, usize, u8)> = vec![];
+            for (j, &c) in row.iter().enumerate().take(n) {
+                match runs.last_mut() {
+                    Some(l) if l.2 == c => l.1 = j + 1,
+                    _ => runs.push((j, j + 1, c)),
+                }
+            }
+            // Each patch goes on with the nearest yarn of its color.
+            let mut pairs: Vec<(usize, usize, usize)> = vec![];
+            for (k, &(a, b, c)) in runs.iter().enumerate() {
+                for (w, y) in live.iter().enumerate().filter(|(_, y)| y.color == c) {
+                    let gap = a.max(y.at.0).saturating_sub(b.min(y.at.1));
+                    if gap <= 1 {
+                        pairs.push((a.abs_diff(y.at.0) + b.abs_diff(y.at.1), k, w));
+                    }
+                }
+            }
+            pairs.sort_unstable();
+            let mut with: Vec<Option<usize>> = vec![None; runs.len()];
+            let mut kept = vec![false; live.len()];
+            for (_, k, w) in pairs {
+                if with[k].is_none() && !kept[w] {
+                    (with[k], kept[w]) = (Some(w), true);
+                }
+            }
+            for (w, _) in live.iter().zip(&kept).filter(|(_, k)| !**k) {
+                finish(self, w, !right, self.y - P * d);
+            }
+            let mut next: Vec<Yarn> = vec![];
+            for (&(a, b, c), with) in runs.iter().zip(&with) {
+                // Where it comes in, and where it was left.
+                let first = if right { a } else { b - 1 } as f64;
+                let id = match with.map(|w| &live[w]) {
+                    Some(w) => {
+                        let was = if right { w.at.0 } else { w.at.1 - 1 } as f64;
+                        if was != first {
+                            let on = (first - was).signum();
+                            self.to(w.id, self.post(was) + on * 0.3, self.y - 0.2 * d, -1.7);
+                            self.to(w.id, self.post(first) - on * 0.3, self.y - 0.1 * d, -1.7);
+                            self.to(w.id, self.post(first) - sg * 0.97, self.y, 0.0);
+                        }
+                        w.id
+                    }
+                    None => {
+                        let id = self.extra(s.paint[c as usize], Some(self.ctl.len()));
+                        let y = self.y - 0.1 * d;
+                        let way = tucked(first, sg);
+                        self.to(id, self.post(first + way * 1.4), y, -1.85);
+                        self.to(id, self.post(first + way * 0.5), y, -1.75);
+                        self.to(id, self.post(first) - sg * 0.8, y, -0.9);
+                        id
+                    }
+                };
+                let path: Vec<usize> = if right {
+                    (a..b).collect()
+                } else {
+                    (a..b).rev().collect()
+                };
+                for &j in &path {
+                    let up = if (j + self.shed) % 2 == 0 { 1.0 } else { -1.0 };
+                    self.to(id, self.post(j as f64), self.y, 0.72 * up);
+                }
+                let end = path[path.len() - 1] as f64;
+                let dy = if r + 1 < count { 0.5 * P * d } else { 0.0 };
+                self.to(id, self.post(end) + sg * 0.97, self.y + dy, 0.0);
+                next.push(Yarn {
+                    id,
+                    color: c,
+                    at: (a, b),
+                });
+            }
+            live = next;
+            for j in 0..n {
+                let up = if (j + self.shed) % 2 == 0 { 1.0 } else { -1.0 };
+                self.to(self.order[j], self.post(j as f64), self.y, -0.3 * up);
+            }
+            let list =
+                |r: &(usize, usize, u8)| format!("{} {}", r.1 - r.0, crate::report::color_name(s.paint[r.2 as usize]));
+            let list: Vec<String> = if right {
+                runs.iter().map(list).collect()
+            } else {
+                runs.iter().rev().map(list).collect()
+            };
+            self.mark(format!(
+                "Row {} of {count}, {}: {}. Push the row up.",
+                r + 1,
+                if right { "left to right" } else { "right to left" },
+                list.join(", ")
+            ));
+            self.shed += 1;
+            self.y += P * d;
+        }
+        let y = self.y - P * d;
+        for w in &live {
+            finish(self, w, count % 2 == 1, y);
+        }
+        self.y = y + 0.1 * d;
+        self.mark("Take the ends to the back, and weave them in there.");
+        self.job = Use::Tie;
+        self.y += 0.9 * d;
+    }
+
     /// The hanging cords, each in its place at the present height.
     fn hold_posts(&mut self) {
         for j in 0..self.n {
@@ -1863,6 +2004,7 @@ impl Builder {
             Kind::BasketTwine => self.basket_twine(s, count),
             Kind::BasketBorder => self.basket_border(),
             Kind::RopeBowl => self.rope_bowl(s),
+            Kind::Yarn if s.pictured() => self.picture(s),
             Kind::Yarn => self.yarn(s, count),
             Kind::Soumak => self.soumak(s, count),
             Kind::Fringe => self.fringe(s, count),
@@ -2341,6 +2483,7 @@ impl Design {
             d.cords.fill([0; 3]);
             for s in &mut d.sections {
                 (s.rgb, s.rgb2) = ([0; 3], [0; 3]);
+                s.paint.fill([0; 3]);
             }
             d
         };
@@ -2835,9 +2978,10 @@ impl Design {
             let near = |a: [u8; 3], b: [u8; 3]| (0..3).map(|k| a[k].abs_diff(b[k]) as u32).sum::<u32>() < 120;
             let two = s.kind == Kind::Yarn && s.shape != Shape::Plain;
             let plain = [1, 0, 3, 4].map(|k| colours[k]);
-            let clear = plain
-                .into_iter()
-                .find(|&c| !near(c, s.rgb) && !(two && near(c, s.rgb2)));
+            let clear = plain.into_iter().find(|&c| match s.pictured() {
+                true => s.woven_colors().iter().all(|w| !near(c, w.0)),
+                false => !near(c, s.rgb) && !(two && near(c, s.rgb2)),
+            });
             cords.fill(clear.unwrap_or(colours[1]));
         }
         if s.kind == Kind::LarksHead {
@@ -2858,6 +3002,12 @@ impl Design {
             Kind::Wrap => 6,
             _ => 1,
         };
+        let mut s = s.clone();
+        if s.pictured() {
+            // The middle of it, from the top.
+            s.count = s.count.min(most);
+            s.fit_picture(cords.len());
+        }
         Some(Design {
             name: s.kind.label().into(),
             cords,
