@@ -3,6 +3,7 @@
 
 use crate::design::{Design, Kind, Section, Shape, Top};
 use crate::motif::{zig, Motif};
+use std::f64::consts::TAU;
 
 pub const WIDE: usize = 24;
 /// A cord's share of the width, and a row's height, as they're woven.
@@ -89,7 +90,10 @@ choices!(Arrange {
     Bands "Bands",
     Scattered "Scattered",
 });
-choices!(Theme {
+choices!(
+    /// A theme's place here is part of every pattern made from it, so new ones go
+    /// at the end. `GROUPS` has the order they're shown in.
+    Theme {
     Spring "Spring",
     Summer "Summer",
     Autumn "Autumn",
@@ -116,13 +120,55 @@ choices!(Theme {
     Deco "Art Deco",
     Abstract "Modern abstract",
     Mandala "Mandala",
+    Beach "Beach",
+    Nautical "Nautical",
+    SeaLife "Sea life",
+    Waves "Waves",
 });
 
-pub const GROUPS: [(&str, std::ops::Range<usize>); 4] = [
-    ("Seasons", 0..4),
-    ("Holidays", 4..10),
-    ("Nature", 10..16),
-    ("Geometric", 16..25),
+/// The themes as they're shown.
+pub const GROUPS: [(&str, &[Theme]); 5] = [
+    ("Seasons", &[Theme::Spring, Theme::Summer, Theme::Autumn, Theme::Winter]),
+    (
+        "Holidays",
+        &[
+            Theme::Christmas,
+            Theme::Halloween,
+            Theme::Easter,
+            Theme::Valentine,
+            Theme::Thanksgiving,
+            Theme::Patriotic,
+        ],
+    ),
+    (
+        "Nature",
+        &[
+            Theme::Mountains,
+            Theme::Woodland,
+            Theme::Ocean,
+            Theme::Desert,
+            Theme::Garden,
+            Theme::Butterflies,
+        ],
+    ),
+    (
+        "Coastal",
+        &[Theme::Beach, Theme::Nautical, Theme::SeaLife, Theme::Waves],
+    ),
+    (
+        "Geometric",
+        &[
+            Theme::Southwestern,
+            Theme::Chevron,
+            Theme::Pyramid,
+            Theme::Mosaic,
+            Theme::Rainbow,
+            Theme::Maze,
+            Theme::Deco,
+            Theme::Abstract,
+            Theme::Mandala,
+        ],
+    ),
 ];
 
 const WHITE: Rgb = [246, 243, 234];
@@ -152,11 +198,6 @@ const WINE: Rgb = [122, 28, 54];
 use Motif as M;
 
 impl Theme {
-    /// Whether it's made of shapes alone, with no pictures of things.
-    pub fn geometric(self) -> bool {
-        self as usize >= Theme::Southwestern as usize
-    }
-
     /// Its colors, a few ways. The first is the background.
     pub fn palettes(self) -> &'static [&'static [Rgb]] {
         match self {
@@ -277,6 +318,28 @@ impl Theme {
                 &[NAVY, GOLD, AQUA, WHITE, PINK, TEAL],
                 &[SAND, RUST, GREEN, CREAM, BROWN, GOLD],
             ],
+            // Sky, sea, something dark, the sun, sand, and a band in the sky.
+            Theme::Beach => &[
+                &[GOLD, TEAL, NAVY, RED, CREAM, ORANGE],
+                &[SKY, BLUE, GREEN, ORANGE, SAND, WHITE],
+                &[PINK, PURPLE, NAVY, YELLOW, SAND, BLUSH],
+            ],
+            Theme::Nautical => &[
+                &[SKY, NAVY, RED, WHITE, GOLD, BLUE],
+                &[NAVY, SKY, RED, WHITE, GOLD, TEAL],
+                &[TEAL, NAVY, RUST, CREAM, GOLD, SAND],
+            ],
+            Theme::SeaLife => &[
+                &[TEAL, ORANGE, WHITE, SAND, NAVY, PINK],
+                &[NAVY, GOLD, WHITE, AQUA, PINK, ORANGE],
+                &[AQUA, RED, NAVY, CREAM, GOLD, WHITE],
+            ],
+            // Sky, three kinds of water, foam last, and the sun.
+            Theme::Waves => &[
+                &[CREAM, NAVY, TEAL, AQUA, WHITE, GOLD],
+                &[SKY, NAVY, BLUE, AQUA, WHITE, YELLOW],
+                &[ORANGE, NAVY, PURPLE, BLUSH, PINK, YELLOW],
+            ],
         }
     }
 
@@ -356,6 +419,26 @@ impl Theme {
                 (M::Rose, [1, 2, 3, 3]),
             ],
             Theme::Butterflies => &[(M::Butterfly, [1, 3, 2, 2]), (M::Daisy, [3, 1, 2, 2])],
+            Theme::Beach => &[
+                (M::Palm, [2, 2, 2, 2]),
+                (M::Umbrella, [3, 1, 2, 2]),
+                (M::Starfish, [3, 2, 2, 2]),
+                (M::Shell, [3, 2, 2, 2]),
+                (M::Gull, [2, 3, 3, 3]),
+            ],
+            Theme::Nautical => &[
+                (M::Lighthouse, [3, 2, 1, 4]),
+                (M::Anchor, [1, 2, 2, 2]),
+                (M::Boat, [3, 2, 1, 1]),
+                (M::Gull, [3, 1, 2, 2]),
+            ],
+            Theme::SeaLife => &[
+                (M::AngelFish, [1, 2, 3, 3]),
+                (M::Fish, [1, 2, 3, 3]),
+                (M::Starfish, [1, 2, 2, 2]),
+                (M::Turtle, [3, 1, 1, 1]),
+                (M::Shell, [2, 1, 1, 1]),
+            ],
             _ => &[],
         }
     }
@@ -577,6 +660,7 @@ impl Recipe {
             Theme::Deco => deco(&mut art, &mut rng, self),
             Theme::Abstract => shapes(&mut art, &mut rng, self, k),
             Theme::Mandala => mandala(&mut art, &mut rng, self, k),
+            Theme::Waves => waves(&mut art, &mut rng, self, k),
             _ => things(&mut art, &mut rng, self, k),
         };
         let (sides, ends) = match self.symmetry {
@@ -719,6 +803,18 @@ pub fn collections() -> Vec<(&'static str, Vec<Design>)> {
         ("Flower garden", Theme::Garden, Some(M::Daisy), Scattered, 1, 2, 4),
         ("Butterfly", Theme::Butterflies, Some(M::Butterfly), One, 0, 1, 4),
     ];
+    let coastal: &[Pick] = &[
+        ("Palm tree sunset", Theme::Beach, Some(M::Palm), One, 0, 1, 6),
+        ("Beach umbrella", Theme::Beach, Some(M::Umbrella), One, 1, 2, 6),
+        ("Starfish", Theme::Beach, Some(M::Starfish), One, 0, 5, 5),
+        ("Seashell", Theme::SeaLife, Some(M::Shell), One, 0, 3, 4),
+        ("Lighthouse", Theme::Nautical, Some(M::Lighthouse), One, 0, 6, 5),
+        ("Anchor", Theme::Nautical, Some(M::Anchor), One, 1, 3, 4),
+        ("Sailboat and gulls", Theme::Nautical, Some(M::Boat), One, 0, 1, 4),
+        ("Seagull", Theme::Nautical, Some(M::Gull), One, 0, 3, 4),
+        ("Tropical fish", Theme::SeaLife, Some(M::AngelFish), One, 0, 1, 4),
+        ("Ocean waves", Theme::Waves, None, Auto, 0, 4, 6),
+    ];
     let geometric: &[Pick] = &[
         ("Southwestern diamond", Theme::Southwestern, None, Auto, 0, 4, 4),
         ("Southwestern double diamond", Theme::Southwestern, None, Auto, 2, 3, 4),
@@ -743,7 +839,7 @@ pub fn collections() -> Vec<(&'static str, Vec<Design>)> {
         }
         .design()
     };
-    [seasons, holidays, nature, geometric]
+    [seasons, holidays, nature, coastal, geometric]
         .iter()
         .zip(GROUPS)
         .map(|(v, g)| (g.0, v.iter().map(make).collect()))
@@ -1451,8 +1547,11 @@ fn things(art: &mut Art, rng: &mut Rng, s: &Recipe, k: usize) -> Usual {
             }
             .max(1.0);
             let step = 201.6 / across;
-            let wide = (step * 0.84).min(if across < 2.0 { 125.0 } else { 90.0 });
-            let tall = wide * m0.0.tall().max(m1.0.tall());
+            let tall = m0.0.tall().max(m1.0.tall());
+            let wide = (step * 0.84)
+                .min(if across < 2.0 { 125.0 } else { 90.0 })
+                .min((high - 12.0) / tall);
+            let tall = wide * tall;
             let gap = tall + 10.0;
             let n = ((high - 6.0) / gap).floor().max(1.0) as usize;
             let gap = high / n as f64;
@@ -1541,6 +1640,238 @@ fn trim(art: &mut Art, rng: &mut Rng, s: &Recipe, r: usize, most: usize, (a, b):
     (r + high).min(art.rows())
 }
 
+/// What's round a big picture. The colors are numbers in the theme's palette.
+struct Backdrop {
+    /// At the bottom, and whether it's water.
+    ground: Option<(usize, bool)>,
+    /// The line of foam on water.
+    foam: usize,
+    /// One thing in the sky.
+    sky: Option<(Motif, usize)>,
+    /// The dots where there's room: any color if there's none here.
+    specks: Option<usize>,
+    /// Gulls take the place of the dots.
+    gulls: Option<usize>,
+}
+
+fn backdrop(theme: Theme, m: Motif, k: usize) -> Backdrop {
+    let b = Backdrop {
+        ground: None,
+        foam: 1,
+        sky: None,
+        specks: None,
+        gulls: None,
+    };
+    let land = |c: usize, on: bool| on.then_some((c, false));
+    match theme {
+        Theme::Spring | Theme::Garden => Backdrop {
+            ground: land(2, m != M::Butterfly),
+            ..b
+        },
+        Theme::Summer => Backdrop {
+            ground: Some(if m == M::Palm { (3, false) } else { (2, true) }),
+            foam: 0,
+            sky: (m != M::Sun).then_some((M::Sun, 1)),
+            ..b
+        },
+        Theme::Autumn => Backdrop {
+            ground: land(2, m != M::MapleLeaf),
+            ..b
+        },
+        Theme::Winter => Backdrop {
+            ground: land(1, true),
+            specks: Some(1),
+            ..b
+        },
+        Theme::Christmas => Backdrop {
+            ground: land(2, matches!(m, M::Pine | M::CandyCane)),
+            sky: (m == M::Pine).then_some((M::Star, 3)),
+            specks: Some(3),
+            ..b
+        },
+        Theme::Halloween => Backdrop {
+            ground: land(2, matches!(m, M::Pumpkin | M::Ghost)),
+            sky: (m != M::Moon && m != M::Bat).then_some((M::Moon, if k > 4 { 5 } else { 3 })),
+            specks: Some(3),
+            ..b
+        },
+        Theme::Easter => Backdrop {
+            ground: land(1, matches!(m, M::Rabbit | M::Chick | M::Egg)),
+            ..b
+        },
+        Theme::Thanksgiving => Backdrop {
+            ground: land(3, !matches!(m, M::MapleLeaf | M::Turkey)),
+            ..b
+        },
+        Theme::Woodland => Backdrop {
+            ground: land(2, matches!(m, M::Pine | M::Owl)),
+            ..b
+        },
+        Theme::Ocean => Backdrop {
+            ground: (m == M::Boat).then_some((1, true)),
+            ..b
+        },
+        Theme::Desert => Backdrop {
+            ground: land(2, true),
+            sky: (m != M::Sun).then_some((M::Sun, 3)),
+            ..b
+        },
+        Theme::Nautical => Backdrop {
+            ground: match m {
+                M::Lighthouse => Some((1, false)),
+                M::Boat | M::Gull => Some((1, true)),
+                _ => None,
+            },
+            foam: 3,
+            gulls: (m != M::Anchor).then_some(3),
+            specks: Some(3),
+            ..b
+        },
+        Theme::SeaLife => Backdrop {
+            ground: land(3, m == M::Shell),
+            specks: Some(2),
+            ..b
+        },
+        _ => b,
+    }
+}
+
+/// A gull a long way off, where there's room for one in the sky.
+fn gull(art: &mut Art, rng: &mut Rng, color: usize, low: f64) {
+    const GULL: [&str; 3] = ["##...##", ".##.##.", "..###.."];
+    let rows = ((low / CELL.1) as usize).clamp(8, art.rows().saturating_sub(3).max(8));
+    for _ in 0..30 {
+        let (r, c) = (rng.between(2, rows - 4), rng.between(1, WIDE - 8));
+        let sky = art.px[0][0];
+        let clear = (r - 2..r + 5).all(|r| (c - 1..c + 8).all(|c| art.px.get(r).is_none_or(|l| l[c] == sky)));
+        if clear && r + 3 <= art.rows() {
+            for (i, l) in GULL.iter().enumerate() {
+                for (j, _) in l.bytes().enumerate().filter(|b| b.1 == b'#') {
+                    art.px[r + i][c + j] = color as u8;
+                }
+            }
+            return;
+        }
+    }
+}
+
+/// The sea with the sun going down in it, and something on the sand. Things
+/// that lie on the sand are seen from above, with the water's edge over them.
+fn shore(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 4]), k: usize) -> bool {
+    let high = art.high();
+    let few = s.density as usize;
+    // Without a color for it, the land is dark.
+    let sand = if k > 4 { 4 } else { 2 };
+    let wave = |rng: &mut Rng, y0: f64, size: f64| {
+        let at = rng.real(0.0, 2.0);
+        move |x: f64| y0 - size * (std::f64::consts::PI * (x / 33.6 + at)).sin()
+    };
+    if matches!(m, M::Starfish | M::Shell) {
+        let edge = high * rng.real(0.24, 0.3);
+        let f = wave(rng, edge, 5.0);
+        if k > 4 {
+            art.fill(4, |_, _| true);
+        }
+        art.fill(1, |x, y| y < f(x));
+        if s.detail != Amount::Low {
+            art.fill(if k > 5 { 5 } else { 0 }, |x, y| y < f(x) && y > f(x) - 8.0);
+        }
+        let room = high - edge - 8.0;
+        let wide = 150.0_f64.min(room * 0.9 / m.tall());
+        art.stamp(m, colors, (0.0, high - room * 0.5), wide, false);
+        return false;
+    }
+    let (sea, land) = (high * rng.real(0.54, 0.6), high * rng.real(0.8, 0.86));
+    if s.detail != Amount::Low && k > 5 {
+        // Bands in the sky, wider toward the sea.
+        for (a, b) in [(0.3, 0.4), (0.62, 0.8)] {
+            art.fill(5, |_, y| y > sea * a && y < sea * b);
+        }
+    }
+    let side = rng.pick(&[-1.0, 1.0]);
+    let sun = side * if m == M::Gull { rng.real(0.0, 50.0) } else { 50.0 };
+    let r = rng.real(30.0, 38.0);
+    // An umbrella has the sun's color, and is nearly as round.
+    let shines = m != M::Umbrella;
+    if shines {
+        art.fill(3, |x, y| (x - sun).hypot(y - sea + 8.0) <= r);
+    }
+    art.fill(1, |_, y| y > sea);
+    // The sun on the water, or a little foam.
+    for (i, half) in [26.0, 17.0, 9.0].into_iter().enumerate().take(1 + s.detail as usize) {
+        let y0 = sea + 8.0 + 12.0 * i as f64;
+        let c = if shines { 3 } else { 0 };
+        art.fill(c, |x, y| (x - sun).abs() < half && y > y0 && y < y0 + 4.0);
+    }
+    let f = wave(rng, land, 4.0);
+    art.fill(sand, |x, y| y > f(x));
+    if m == M::Gull {
+        let wide = rng.real(110.0, 140.0);
+        art.stamp(m, colors, (-side * 20.0, sea * 0.42), wide, false);
+    } else {
+        let most = if shines { 150.0 } else { 132.0_f64 };
+        let wide = most.min((land + 8.0) * 0.95 / m.tall());
+        art.stamp(
+            m,
+            colors,
+            (-side * 24.0, land + 10.0 - wide * m.tall() / 2.0),
+            wide,
+            side > 0.0,
+        );
+    }
+    for _ in 0..few {
+        gull(art, rng, 2, sea * 0.6);
+    }
+    false
+}
+
+/// One wave behind another, with foam along the top and the sun over them.
+fn waves(art: &mut Art, rng: &mut Rng, s: &Recipe, k: usize) -> Usual {
+    let high = art.high();
+    let n = 4 + s.density as usize;
+    let top = high * rng.real(0.26, 0.34);
+    let sun = if k > 5 { 5 } else { 3.min(k - 1) };
+    if s.detail != Amount::Low {
+        let (x, r) = (rng.pick(&[-45.0, 0.0, 45.0]), rng.real(26.0, 36.0));
+        art.fill(sun, |a, b| (a - x).hypot(b - top + 14.0) <= r);
+    }
+    let kind = rng.below(3);
+    let long: f64 = rng.pick(&[50.4, 67.2, 100.8]);
+    // Not so high that one wave hides the next.
+    let size = (long * 0.16).min((high - top) / n as f64 * 0.34);
+    let foam = if k > 4 { 4 } else { 3 };
+    for i in 0..n {
+        let y0 = top + (high - top) * i as f64 / n as f64;
+        // Each is half a wave along from the one behind it.
+        let at = i as f64 * 0.5;
+        let f = move |x: f64| {
+            let u = (x / long + at).rem_euclid(1.0);
+            y0 - size
+                * match kind {
+                    // Round swells, points, and crests that lean over.
+                    0 => 1.0 - (u * TAU).cos(),
+                    1 => 2.0 * (1.0 - (u * TAU / 2.0).sin()),
+                    _ => {
+                        2.0 * if u < 0.75 {
+                            (u / 0.75).powf(1.8)
+                        } else {
+                            1.0 - (u - 0.75) / 0.25
+                        }
+                    }
+                }
+        };
+        let c = if k > 3 { [1, 2][i % 2] } else { 1 };
+        let foam = if k > 2 { foam.min(k - 1) } else { 0 };
+        art.fill(foam, |x, y| y > f(x));
+        let thick = if s.detail == Amount::High { 6.0 } else { 8.0 };
+        art.fill(c, |x, y| y > f(x) + thick);
+        if k > 4 && s.detail == Amount::High {
+            art.fill(3, |x, y| y > f(x) + 18.0 && y < f(x) + 24.0);
+        }
+    }
+    ((false, false), false)
+}
+
 /// One big picture. Whether it's the same on both sides.
 fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 4]), k: usize) -> bool {
     let high = art.high();
@@ -1576,6 +1907,7 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
         }
     };
     match s.theme {
+        Theme::Beach => shore(art, rng, s, (m, colors), k),
         Theme::Mountains => {
             // Bands of sky, a sun, and one ridge before another.
             let sky = rng.between(1, 2);
@@ -1658,21 +1990,8 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
         _ => {
             // Ground or water at the bottom, something in the sky, and the
             // motif in the middle.
-            let ground = match s.theme {
-                Theme::Winter => Some((1, false)),
-                Theme::Christmas if matches!(m, M::Pine | M::CandyCane) => Some((2, false)),
-                Theme::Halloween if matches!(m, M::Pumpkin | M::Ghost) => Some((2, false)),
-                Theme::Spring | Theme::Garden if m != M::Butterfly => Some((2, false)),
-                Theme::Easter if matches!(m, M::Rabbit | M::Chick | M::Egg) => Some((1, false)),
-                Theme::Summer if m == M::Palm => Some((3, false)),
-                Theme::Summer => Some((2, true)),
-                Theme::Ocean if m == M::Boat => Some((1, true)),
-                Theme::Autumn if m != M::MapleLeaf => Some((2, false)),
-                Theme::Thanksgiving if !matches!(m, M::MapleLeaf | M::Turkey) => Some((3, false)),
-                Theme::Desert => Some((2, false)),
-                Theme::Woodland if matches!(m, M::Pine | M::Owl) => Some((2, false)),
-                _ => None,
-            };
+            let b = backdrop(s.theme, m, k);
+            let ground = b.ground;
             let clash = ground.is_some_and(|g| g.0 == colors[0]);
             let ground = ground.filter(|_| !clash);
             let low = if ground.is_some() {
@@ -1685,8 +2004,7 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
                     let n = if s.detail == Amount::Low { 1 } else { 3 };
                     for i in 0..n {
                         let y0 = low + (high - low) * i as f64 / n as f64;
-                        let (c, at) = ([c, 1, c][i], rng.real(0.0, 2.0));
-                        let c = if s.theme == Theme::Summer && i == 1 { 0 } else { c };
+                        let (c, at) = ([c, b.foam, c][i], rng.real(0.0, 2.0));
                         art.fill(c, |x, y| y > y0 - 4.5 * (std::f64::consts::PI * (x / 33.6 + at)).sin());
                     }
                 } else {
@@ -1699,9 +2017,17 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
             let wide = most * rng.real(0.86, 1.0);
             let (on_ground, floats) = match m {
                 M::Star | M::Snowflake | M::Heart | M::Butterfly | M::Bat | M::Sun | M::Moon | M::Fish => (false, true),
-                M::Daisy | M::Ornament | M::Wreath | M::MapleLeaf | M::Turtle | M::Firework | M::Turkey => {
-                    (false, true)
-                }
+                M::Daisy
+                | M::Ornament
+                | M::Wreath
+                | M::MapleLeaf
+                | M::Turtle
+                | M::Firework
+                | M::Turkey
+                | M::Anchor
+                | M::Starfish
+                | M::AngelFish
+                | M::Gull => (false, true),
                 _ => (ground.is_some(), ground.is_none()),
             };
             let sink = if on_ground { 13.0 } else { 0.0 };
@@ -1711,14 +2037,7 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
                 low + sink - wide * tall / 2.0
             };
             // Small things behind it, in the sky or round about.
-            let small: Option<(Motif, usize)> = match s.theme {
-                Theme::Halloween if m != M::Moon && m != M::Bat => Some((M::Moon, if k > 4 { 5 } else { 3 })),
-                Theme::Christmas if m == M::Pine => Some((M::Star, 3)),
-                Theme::Winter | Theme::Patriotic => None,
-                Theme::Summer if m != M::Sun => Some((M::Sun, 1)),
-                Theme::Desert if m != M::Sun => Some((M::Sun, 3)),
-                _ => None,
-            };
+            let small = b.sky;
             let side = rng.pick(&[-1.0, 1.0]);
             let big = match small {
                 Some((M::Star, c)) => {
@@ -1745,13 +2064,12 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
             }
             // And specks where there's room: snow, stars, lights or dots.
             let even = big.is_none() || small.is_none();
-            if few > 0 {
-                let speck = match s.theme {
-                    Theme::Winter => 1,
-                    Theme::Halloween => 3,
-                    Theme::Christmas => 3,
-                    _ => rng.between(1, k.min(4) - 1),
-                };
+            if let Some(c) = b.gulls {
+                for _ in 0..few {
+                    gull(art, rng, c, low * 0.5);
+                }
+            } else if few > 0 {
+                let speck = b.specks.unwrap_or_else(|| rng.between(1, k.min(4) - 1));
                 for _ in 0..few * 14 {
                     let half = if even { -24.0 } else { 92.0 };
                     let p = (rng.real(-92.0, half), rng.real(10.0, low - 12.0));
@@ -1768,7 +2086,7 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
             }
             even && !matches!(
                 m,
-                M::Moon | M::Fish | M::Bird | M::Rose | M::CandyCane | M::Palm | M::Boat | M::Pumpkin
+                M::Moon | M::Fish | M::Bird | M::Rose | M::CandyCane | M::Palm | M::Boat | M::Pumpkin | M::AngelFish
             )
         }
     }
@@ -1778,6 +2096,13 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
 mod tests {
     use super::*;
     use crate::{loom, machine::Machine};
+
+    const MARKS: &[u32] = &[
+        1865728367, 223739553, 1184784351, 1678706055, 3723453948, 316398295, 3516493671, 591611517, 3979146791,
+        1857144135, 1115332370, 2218982906, 2197094770, 3095926105, 3555493068, 1303775819, 4123969863, 3453936903,
+        3123502215, 2618621992, 545032041, 3458993671, 4226485255, 693694960, 520236167, 4046420452, 303871592,
+        2933130096, 1257054046,
+    ];
 
     /// Every theme with all sorts of choices.
     fn all(seeds: u32) -> Vec<Recipe> {
@@ -1823,6 +2148,30 @@ mod tests {
             let again = Recipe::from_text(&what).unwrap();
             assert_eq!(again, s);
             assert_eq!(again.picture(), (g, paint));
+        }
+    }
+
+    /// A theme and a number go on giving the same pattern, whatever is added.
+    /// If this fails, patterns that people made from a number have changed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn numbers_keep_their_patterns() {
+        let mark = |t: Theme| {
+            (1..=6).fold(7u32, |h, seed| {
+                let (g, _) = Recipe::new(t, seed).picture();
+                g.iter()
+                    .flatten()
+                    .fold(h, |h, &c| h.wrapping_mul(31).wrapping_add(c as u32))
+            })
+        };
+        let marks: Vec<u32> = Theme::ALL.iter().map(|&t| mark(t)).collect();
+        assert_eq!(marks, MARKS);
+    }
+
+    #[test]
+    fn themes_are_all_shown() {
+        for t in Theme::ALL {
+            assert_eq!(GROUPS.iter().filter(|g| g.1.contains(t)).count(), 1, "{}", t.label());
         }
     }
 

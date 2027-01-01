@@ -1,6 +1,7 @@
 //! The program's window: cords on the left, the piece in the middle, sections
 //! and the cut list on the right.
 
+use crate::color_box;
 use crate::help::{self, Help};
 use crate::platform::{self, IS_WEB};
 use crate::{beads, library, link, loom_box, maker};
@@ -105,6 +106,7 @@ pub struct KnotApp {
     help: Option<Help>,
     /// The Save for Loom box is open.
     loom: Option<loom_box::LoomBox>,
+    colors: Option<color_box::ColorBox>,
     /// The color being painted with, and whether the picture is out of date
     /// (big pieces wait until the mouse is let go).
     brush: u8,
@@ -178,6 +180,7 @@ impl KnotApp {
             share: None,
             help: None,
             loom: None,
+            colors: None,
             brush: 0,
             both_sides: false,
             maker: None,
@@ -662,11 +665,19 @@ impl KnotApp {
                         redo = true;
                         ui.close_menu();
                     }
+                    ui.separator();
+                    let colors = ui
+                        .button("Change Colors…")
+                        .on_hover_text("Other colors for the whole piece. The pattern stays as it is.");
+                    if colors.clicked() {
+                        self.colors = Some(color_box::ColorBox::new(&self.design));
+                        ui.close_menu();
+                    }
                 });
                 ui.menu_button("Patterns", |ui| {
-                    let make = ui
-                        .button("Make a Pattern…")
-                        .on_hover_text("New wall hangings from a theme: seasons, holidays, nature and shapes");
+                    let make = ui.button("Make a Pattern…").on_hover_text(
+                        "New wall hangings from a theme: seasons, holidays, nature, the coast and shapes",
+                    );
                     if make.clicked() {
                         self.maker = Some(maker::Maker::new(&self.design));
                         ui.close_menu();
@@ -840,6 +851,13 @@ impl KnotApp {
                 self.design.cords.fill(c);
             }
         });
+        if ui
+            .button("Change Colors…")
+            .on_hover_text("Other colors for the whole piece. The pattern stays as it is.")
+            .clicked()
+        {
+            self.colors = Some(color_box::ColorBox::new(&self.design));
+        }
         ui.add_space(8.0);
         egui::Grid::new("cord")
             .num_columns(2)
@@ -2333,6 +2351,13 @@ impl eframe::App for KnotApp {
                     self.loom = None;
                 }
             }
+        }
+        if let Some(mut b) = self.colors.take() {
+            let (open, changed) = b.show(ctx, &mut self.design);
+            if changed {
+                self.rebuild();
+            }
+            self.colors = open.then_some(b);
         }
         self.photo_box(ctx);
         if let Some(mut m) = self.maker.take() {

@@ -9,6 +9,7 @@
 //! - `report`: finished size, cords to cut, and the written steps
 //! - `generate`: patterns for wall hangings, from a theme and a number
 //! - `motif`: the little pictures they're made with
+//! - `recolor`: other colors for a finished design
 //! - `loom`: a hanging as passes for the loom machine
 //! - `machine`: the loom machine's own settings, its times and its G-code
 //! - `pdf`: the printed design sheet
@@ -24,6 +25,7 @@ pub mod machine;
 pub mod mat;
 pub mod motif;
 pub mod pdf;
+pub mod recolor;
 pub mod relax;
 pub mod render;
 pub mod report;

@@ -3,6 +3,7 @@
 
 mod app;
 mod beads;
+mod color_box;
 mod help;
 mod library;
 mod link;

@@ -1,5 +1,6 @@
 //! The box that makes patterns from a theme, a few at a time to choose from.
 
+use crate::color_box::swatch;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use knots_core::generate::{Amount, Arrange, Border, Recipe, Symmetry, Theme, GROUPS, ROWS};
 use knots_core::{loom, machine::Machine, report::size, Design};
@@ -225,18 +226,15 @@ impl Maker {
             .num_columns(2)
             .spacing(Vec2::new(8.0, 7.0))
             .show(ui, |ui| {
-                let group = GROUPS
-                    .iter()
-                    .position(|g| g.1.contains(&(b.theme as usize)))
-                    .unwrap_or(0);
+                let group = GROUPS.iter().position(|g| g.1.contains(&b.theme)).unwrap_or(0);
                 ui.label("Kind");
                 egui::ComboBox::from_id_salt("group")
                     .width(170.0)
                     .selected_text(GROUPS[group].0)
                     .show_ui(ui, |ui| {
-                        for (k, (name, range)) in GROUPS.iter().enumerate() {
+                        for (k, (name, themes)) in GROUPS.iter().enumerate() {
                             if ui.selectable_label(k == group, *name).clicked() && k != group {
-                                b.theme = Theme::ALL[range.start];
+                                b.theme = themes[0];
                             }
                         }
                     });
@@ -247,7 +245,7 @@ impl Maker {
                     .height(420.0)
                     .selected_text(b.theme.label())
                     .show_ui(ui, |ui| {
-                        for &t in &Theme::ALL[GROUPS[group].1.clone()] {
+                        for &t in GROUPS[group].1 {
                             ui.selectable_value(&mut b.theme, t, t.label());
                         }
                     });
@@ -278,22 +276,7 @@ impl Maker {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         for p in b.theme.palettes() {
-                            let n = p.len().min(4);
-                            let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, 18.0), Sense::click());
-                            for (k, c) in p.iter().take(n).enumerate() {
-                                let w = r.width() / n as f32;
-                                let x = r.left() + w * k as f32;
-                                let at = egui::Rect::from_min_size(egui::pos2(x, r.top()), Vec2::new(w, r.height()));
-                                ui.painter().rect_filled(at, 0.0, Color32::from_rgb(c[0], c[1], c[2]));
-                            }
-                            let on = b.paint == *p;
-                            let line = if on {
-                                Color32::from_rgb(40, 90, 200)
-                            } else {
-                                Color32::from_gray(150)
-                            };
-                            let line = Stroke::new(if on { 2.5_f32 } else { 1.0 }, line);
-                            ui.painter().rect_stroke(r, 2.0, line, StrokeKind::Outside);
+                            let resp = swatch(ui, &p[..p.len().min(4)], b.paint == *p);
                             if resp.on_hover_text("Use these colors").clicked() {
                                 b.paint = p.to_vec();
                             }

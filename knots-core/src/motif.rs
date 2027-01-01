@@ -44,6 +44,12 @@ pub enum Motif {
     Boat,
     Snowman,
     Firework,
+    Lighthouse,
+    Anchor,
+    Umbrella,
+    Starfish,
+    Gull,
+    AngelFish,
 }
 
 type Inside = Box<dyn Fn(f64, f64) -> bool>;
@@ -169,6 +175,12 @@ impl Motif {
             Motif::Boat => "Sailboat",
             Motif::Snowman => "Snowman",
             Motif::Firework => "Firework",
+            Motif::Lighthouse => "Lighthouse",
+            Motif::Anchor => "Anchor",
+            Motif::Umbrella => "Beach umbrella",
+            Motif::Starfish => "Starfish",
+            Motif::Gull => "Seagull",
+            Motif::AngelFish => "Tropical fish",
         }
     }
     /// Its height for a width of 1.
@@ -180,6 +192,10 @@ impl Motif {
             Motif::Corn | Motif::CandyCane | Motif::Snowman => 1.5,
             Motif::Rabbit | Motif::Rose | Motif::Cactus | Motif::Ornament => 1.25,
             Motif::Butterfly => 0.9,
+            Motif::Lighthouse => 1.75,
+            Motif::Shell => 0.86,
+            Motif::Anchor | Motif::AngelFish => 1.15,
+            Motif::Gull => 0.62,
             _ => 1.0,
         }
     }
@@ -189,7 +205,8 @@ impl Motif {
             Motif::Heart | Motif::Star | Motif::Diamond | Motif::Pine | Motif::Sun => 7,
             Motif::Moon | Motif::Egg | Motif::Ornament | Motif::CandyCane => 8,
             Motif::Daisy | Motif::Ghost | Motif::Fish | Motif::Acorn | Motif::Bat | Motif::Snowman => 10,
-            Motif::Tulip | Motif::Corn | Motif::Boat | Motif::Palm | Motif::Cactus => 12,
+            Motif::Tulip | Motif::Corn | Motif::Boat | Motif::Palm | Motif::Cactus | Motif::Lighthouse => 12,
+            Motif::Gull | Motif::Starfish | Motif::AngelFish | Motif::Anchor => 12,
             Motif::Chick | Motif::Bird | Motif::Rose => 12,
             _ => 16,
         }
@@ -438,20 +455,25 @@ impl Motif {
                 on(0, Box::new(|x, y| x.abs() / 0.34 + (y - 0.04).abs() / 0.4 <= 1.0)),
             ],
             Motif::Shell => vec![
-                p(1, both(bar(0.0, 0.62, 0.34, 0.95))),
+                p(0, both(bar(0.0, 0.8, 0.34, 1.0))),
                 p(
                     0,
-                    Box::new(|x, y| {
-                        let dy = (0.74 - y) / 1.7;
-                        let a = x.atan2(dy);
-                        dy > 0.0 && x.hypot(dy) <= 0.94 + 0.06 * (a * 10.0).cos() && x.abs() <= dy * 2.2 + 0.2
-                    }),
+                    any(vec![
+                        // A wavy rim, drawn in to the hinge.
+                        Box::new(|x, y| {
+                            let a = x.atan2(-(y + 0.02));
+                            y < 0.1 && x.hypot((y + 0.02) * 1.08) <= 0.93 + 0.06 * (a * 10.0).cos()
+                        }),
+                        both(poly(&[(0.0, 0.05), (1.0, 0.05), (0.22, 0.86), (0.0, 0.86)])),
+                    ]),
                 ),
                 on(
                     1,
+                    // Ribs from the hinge.
                     Box::new(|x, y| {
-                        let a = (x.atan2((0.74 - y) / 1.7) * 10.0 / TAU).abs();
-                        y < 0.45 && (a - 0.5).abs().min((a - 1.5).abs()) < 0.14
+                        let dy = 1.0 - y;
+                        let rib = x.abs() < 0.1 || (x.abs() - 0.46 * dy).abs() < 0.08;
+                        rib && y < 0.45 && x.hypot(y) < 0.74
                     }),
                 ),
             ],
@@ -594,6 +616,84 @@ impl Motif {
                 p(0, spokes(8.0, 0.07, 0.3, 1.0)),
                 p(1, oval(0.0, 0.0, 0.22, 0.22)),
                 p(1, petals(8, 0.86, 0.12)),
+            ],
+            Motif::Lighthouse => vec![
+                p(0, both(poly(&[(0.0, -0.44), (0.5, -0.44), (0.86, 1.0), (0.0, 1.0)]))),
+                on(
+                    1,
+                    Box::new(|_, y| (-0.18..0.12).contains(&y) || (0.42..0.72).contains(&y)),
+                ),
+                p(2, both(bar(0.0, -0.54, 0.74, -0.43))),
+                p(3, both(bar(0.0, -0.78, 0.36, -0.54))),
+                p(2, both(poly(&[(0.0, -1.06), (0.62, -0.76), (0.0, -0.76)]))),
+            ],
+            Motif::Anchor => vec![
+                p(0, less(oval(0.0, -0.78, 0.25, 0.22), oval(0.0, -0.78, 0.1, 0.1))),
+                p(0, both(bar(0.0, -0.6, 0.11, 0.9))),
+                p(1, both(bar(0.0, -0.48, 0.5, -0.32))),
+                p(
+                    0,
+                    Box::new(|x, y| y > 0.25 && x.hypot(y - 0.1) <= 0.88 && (x / 0.66).hypot((y - 0.1) / 0.62) >= 1.0),
+                ),
+                p(0, both(poly(&[(0.52, 0.42), (0.82, -0.04), (1.0, 0.5)]))),
+            ],
+            Motif::Umbrella => vec![
+                p(2, both(bar(0.0, -1.0, 0.07, 1.0))),
+                p(0, Box::new(|x, y| y <= 0.0 && x.hypot(y / 0.88) <= 1.0)),
+                on(
+                    1,
+                    Box::new(|x, y| {
+                        // Panels that meet at the top.
+                        let w = (1.0 - (y / 0.88).powi(2)).max(0.0).sqrt();
+                        let u = (x / w.max(0.01)).abs();
+                        y > -0.8 && (0.24..0.66).contains(&u)
+                    }),
+                ),
+            ],
+            Motif::Starfish => vec![
+                p(
+                    0,
+                    Box::new(|x, y| {
+                        let y = y + 0.05;
+                        x.hypot(y) <= 0.68 + 0.34 * (x.atan2(-y) * 5.0).cos()
+                    }),
+                ),
+                on(1, petals(5, 0.5, 0.12)),
+                on(1, oval(0.0, -0.05, 0.13, 0.13)),
+            ],
+            Motif::Gull => vec![
+                p(
+                    0,
+                    both(poly(&[
+                        (0.0, -0.1),
+                        (0.24, -0.46),
+                        (0.56, -0.9),
+                        (0.84, -0.66),
+                        (1.0, 0.1),
+                        (0.7, -0.34),
+                        (0.52, -0.42),
+                        (0.28, 0.0),
+                        (0.0, 0.3),
+                    ])),
+                ),
+                on(1, both(bar(0.76, -1.0, 1.0, 1.0))),
+                p(0, oval(0.0, 0.1, 0.13, 0.52)),
+            ],
+            Motif::AngelFish => vec![
+                p(
+                    0,
+                    Box::new(|x, y| inside(&[(-0.3, 0.3), (0.1, 0.5), (0.72, 1.0), (0.36, 0.2)], x, y.abs())),
+                ),
+                p(
+                    0,
+                    Box::new(|x, y| inside(&[(0.3, 0.0), (0.4, 0.14), (1.0, 0.46), (0.86, 0.0)], x, y.abs())),
+                ),
+                p(0, oval(-0.2, 0.0, 0.72, 0.6)),
+                on(
+                    1,
+                    Box::new(|x, _| (-0.44..-0.22).contains(&x) || (0.06..0.28).contains(&x)),
+                ),
+                on(2, oval(-0.66, -0.1, 0.1, 0.11)),
             ],
         }
     }
