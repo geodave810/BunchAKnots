@@ -7,6 +7,7 @@ use crate::platform::{self, IS_WEB};
 use crate::{beads, library, link, loom_box, maker};
 use eframe::egui::{self, Color32, RichText};
 use knots_core::gif::GifWriter;
+use knots_core::mytheme::MyTheme;
 use knots_core::render::render;
 use knots_core::report::{size, total_text, Report};
 use knots_core::{Colors, CordLook, Design, Dir, Kind, Model, Preset, Rgba, Section, Shape, Top, View};
@@ -191,6 +192,11 @@ impl KnotApp {
         };
         if let Some(f) = file {
             match platform::read(&f) {
+                Ok(t) if knots_core::mytheme::from_text(&t).is_some() => {
+                    let mut m = maker::Maker::new(&a.design);
+                    m.take_in(&platform::name_of(&f), &t);
+                    a.maker = Some(m);
+                }
                 Ok(t) => a.open_text(&t, Some(f)),
                 Err(e) => a.status = format!("Couldn't open the file: {e}"),
             }
@@ -296,7 +302,7 @@ impl KnotApp {
     fn go(&mut self, p: Pending, ctx: &egui::Context) {
         match p {
             Pending::Start(d) => self.start(*d),
-            Pending::Open => platform::ask_open(ctx, false),
+            Pending::Open => platform::ask_open(ctx, platform::Want::Design),
             Pending::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -491,7 +497,7 @@ impl KnotApp {
                     .on_hover_text("A PNG or JPEG of one bead, with its hole from side to side")
                     .clicked()
                 {
-                    platform::ask_open(ctx, true);
+                    platform::ask_open(ctx, platform::Want::Picture);
                 }
                 if ui.button("Plain Color").clicked() {
                     if let Some(s) = self.design.sections.get_mut(i) {
@@ -681,6 +687,30 @@ impl KnotApp {
                     if make.clicked() {
                         self.maker = Some(maker::Maker::new(&self.design));
                         ui.close_menu();
+                    }
+                    // Read when the menu is opened, and not on every frame.
+                    let mine = ui.menu_button("My Themes", |ui| {
+                        let key = egui::Id::new("my themes");
+                        let list = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<MyTheme>>>(key));
+                        let list = list.unwrap_or_else(|| {
+                            let l = std::sync::Arc::new(maker::kept());
+                            ui.data_mut(|d| d.insert_temp(key, l.clone()));
+                            l
+                        });
+                        if list.is_empty() {
+                            ui.label("None yet. Save one in Make a Pattern.");
+                        }
+                        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                            for t in list.iter() {
+                                if ui.button(&t.name).clicked() {
+                                    self.maker = Some(maker::Maker::with(t));
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    });
+                    if mine.inner.is_none() {
+                        ui.data_mut(|d| d.remove::<std::sync::Arc<Vec<MyTheme>>>(egui::Id::new("my themes")));
                     }
                     ui.separator();
                     let mut chosen = None;
@@ -2197,13 +2227,20 @@ impl eframe::App for KnotApp {
             }
         }
         if let Some(f) = platform::opened() {
-            if f.picture {
+            let text = String::from_utf8_lossy(&f.bytes);
+            if f.want == platform::Want::Theme || knots_core::mytheme::from_text(&text).is_some() {
+                // Into Make a Pattern, whichever way it was opened.
+                let design = &self.design;
+                self.maker
+                    .get_or_insert_with(|| maker::Maker::new(design))
+                    .take_in(&f.name, &text);
+            } else if f.want == platform::Want::Picture {
                 match library::own(&f.name, &f.bytes) {
                     Ok(p) => self.use_photo(p),
                     Err(e) => self.status = e,
                 }
             } else {
-                self.open_text(&String::from_utf8_lossy(&f.bytes), f.from);
+                self.open_text(&text, f.from);
             }
         }
         // Small screens: draw everything a little smaller, and below that

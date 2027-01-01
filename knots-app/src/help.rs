@@ -20,7 +20,7 @@ const NOTICES: &str = include_str!("../../THIRD-PARTY-NOTICES.txt");
 
 const START: &[&str] = &[
     "Pick a type from the Patterns menu, and then a pattern. Each one is a complete piece that you can follow as it is or change. For an empty page, use File > New.",
-    "Patterns > Make a Pattern makes new wall hangings from a theme, such as a season or a holiday. Click the one you like and press Use This One. To change it, paint on the grid under Woven yarn.",
+    "Patterns > Make a Pattern makes new wall hangings from a theme, such as a season or a holiday. Click the one you like and press Use This One. To change it, paint on the grid under Woven yarn. Save as My Theme keeps your choices under a name of your own, to make more from later.",
     "Under Cords, set how many cords there are and their colors, thickness and kind. The colors of weavers and yarn are there too; to change them in one section only, choose that section. Edit > Change Colors gives the whole piece new colors at once, your own or a theme's, without changing the pattern.",
     "Under Sections, press + Add a section to put in a weave, knot or bead. Sections are worked from the top down, and baskets from the base up. Click one to change its size, move it, copy it or delete it.",
     "Press Show Me How to see the chosen section being made, or Watch it being made to see the whole piece.",
@@ -39,11 +39,12 @@ const LENGTHS: &[&str] = &[
 const SAVING: &[&str] = &[
     "File > Save keeps your design in a small .knots file, and File > Open brings it back.",
     "File > Open a Share Link opens a design that someone sent you as a link.",
+    "In Make a Pattern, Save to a File puts your own theme in a small .knottheme file to send to someone. They bring it in with Open a Theme File, or File > Open.",
     "File > Save Image, Save GIF of It Being Made, and Save Cut List and Steps make files to show or send to others.",
     "File > Save for Loom turns a woven hanging into passes for the 24-cord loom machine. You can go through it a pass at a time, see the back, and save the passes or G-code.",
 ];
 const SAVING_WEB: &[&str] = &[
-    "Saved files go to your Downloads folder. This browser also remembers your last design for the next visit.",
+    "Saved files go to your Downloads folder. This browser also remembers your last design and your own themes for the next visit. Clearing its data removes them, so save the themes you want to keep to files.",
     "File > Share as a Link makes a link that opens your design in someone else's browser.",
 ];
 

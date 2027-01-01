@@ -16,10 +16,29 @@ pub enum Poll<R> {
     Failed,
 }
 
+/// What a file is wanted for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Want {
+    Design,
+    /// For a bead.
+    Picture,
+    Theme,
+}
+
+impl Want {
+    /// What it's called in the dialog, and the ends of its files' names.
+    fn kind(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Want::Design => ("Bunch-a-Knots design or theme", &["knots", "knottheme"]),
+            Want::Picture => ("Picture", &["png", "jpg", "jpeg"]),
+            Want::Theme => ("Bunch-a-Knots theme", &["knottheme"]),
+        }
+    }
+}
+
 /// A file that was picked.
 pub struct Picked {
-    /// It was asked for as a bead's picture, not a design.
-    pub picture: bool,
+    pub want: Want,
     pub name: String,
     pub bytes: Vec<u8>,
     /// Where it is, if it can be saved to again.
@@ -28,7 +47,7 @@ pub struct Picked {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
-    use super::{Picked, Poll};
+    use super::{Picked, Poll, Want};
     use std::cell::RefCell;
     use std::path::PathBuf;
 
@@ -36,9 +55,11 @@ mod imp {
     pub const SAVED: &str = "Saved";
     /// Where a file is.
     pub type Place = PathBuf;
+    const MACHINE: &str = "loom-machine.txt";
+    const THEMES: &str = "my-themes.txt";
 
     thread_local! {
-        static PICKED: RefCell<Option<(PathBuf, bool)>> = const { RefCell::new(None) };
+        static PICKED: RefCell<Option<(PathBuf, Want)>> = const { RefCell::new(None) };
     }
 
     pub fn name_of(p: &Place) -> String {
@@ -60,23 +81,19 @@ mod imp {
         }
         Some(p)
     }
-    /// Asks for a design to open, or a picture; the answer comes through `opened`.
-    pub fn ask_open(ctx: &eframe::egui::Context, picture: bool) {
-        let (what, ext): (_, &[&str]) = if picture {
-            ("Picture", &["png", "jpg", "jpeg"])
-        } else {
-            ("Bunch-a-Knots design", &["knots"])
-        };
+    /// Asks for a file to open; the answer comes through `opened`.
+    pub fn ask_open(ctx: &eframe::egui::Context, want: Want) {
+        let (what, ext) = want.kind();
         let f = rfd::FileDialog::new().add_filter(what, ext).pick_file();
-        PICKED.with(|p| *p.borrow_mut() = f.map(|f| (f, picture)));
+        PICKED.with(|p| *p.borrow_mut() = f.map(|f| (f, want)));
         ctx.request_repaint();
     }
     /// The file that was picked.
     pub fn opened() -> Option<Picked> {
-        let (p, picture) = PICKED.with(|p| p.borrow_mut().take())?;
+        let (p, want) = PICKED.with(|p| p.borrow_mut().take())?;
         // An unreadable file gives nothing, which is then reported as such.
         Some(Picked {
-            picture,
+            want,
             name: name_of(&p),
             bytes: std::fs::read(&p).unwrap_or_default(),
             from: Some(p),
@@ -101,20 +118,34 @@ mod imp {
         // It's saved either way, so nothing is lost if no program opens it.
         let _ = started;
     }
-    /// The loom machine's settings, in a small file of the program's own.
-    fn machine_file() -> Option<PathBuf> {
+    /// The loom machine's settings and people's themes are in small files of the
+    /// program's own.
+    fn own_file(name: &str) -> Option<PathBuf> {
         let home = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let dir = home("APPDATA").or_else(|| Some(home("HOME")?.join(".config")))?;
-        Some(dir.join("BunchAKnots").join("loom-machine.txt"))
+        Some(dir.join("BunchAKnots").join(name))
     }
     pub fn keep_machine(text: &str) {
-        if let Some(f) = machine_file() {
-            let _ = f.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(f, text);
-        }
+        keep_own(MACHINE, text);
+    }
+    /// Whether it worked.
+    fn keep_own(name: &str, text: &str) -> bool {
+        let Some(f) = own_file(name) else { return false };
+        let _ = f.parent().map(std::fs::create_dir_all);
+        // Written beside it first, so that there's always a whole one.
+        let new = f.with_extension("new");
+        std::fs::write(&new, text)
+            .and_then(|_| std::fs::rename(&new, f))
+            .is_ok()
+    }
+    pub fn keep_themes(text: &str) -> bool {
+        keep_own(THEMES, text)
+    }
+    pub fn kept_themes() -> Option<String> {
+        std::fs::read_to_string(own_file(THEMES)?).ok()
     }
     pub fn kept_machine() -> Option<String> {
-        std::fs::read_to_string(machine_file()?).ok()
+        std::fs::read_to_string(own_file(MACHINE)?).ok()
     }
     pub fn keep(_: &str) {}
     pub fn kept() -> Option<String> {
@@ -160,7 +191,7 @@ mod imp {
 
 #[cfg(target_arch = "wasm32")]
 mod imp {
-    use super::{Picked, Poll};
+    use super::{Picked, Poll, Want};
     use std::cell::RefCell;
     use wasm_bindgen::JsCast;
 
@@ -172,6 +203,7 @@ mod imp {
     const KEEP: &str = "bunch-a-knots:design";
     const MACHINE: &str = "bunch-a-knots:loom-machine";
     const ASIDE: &str = "bunch-a-knots:before-link";
+    const THEMES: &str = "bunch-a-knots:my-themes";
 
     thread_local! {
         static PICKED: RefCell<Option<Picked>> = const { RefCell::new(None) };
@@ -202,18 +234,20 @@ mod imp {
     pub fn ask_save(name: &str, _: &str, _: &str) -> Option<Place> {
         Some(name.into())
     }
-    pub fn ask_open(ctx: &eframe::egui::Context, picture: bool) {
-        let dialog = rfd::AsyncFileDialog::new();
-        let dialog = if picture {
-            dialog.add_filter("Picture", &["png", "jpg", "jpeg"])
-        } else {
-            dialog.add_filter("Bunch-a-Knots design", &["knots", "txt"])
-        };
+    pub fn ask_open(ctx: &eframe::egui::Context, want: Want) {
+        let (what, ext) = want.kind();
+        // Phones may save a file with .txt on the end.
+        let ext: Vec<&str> = ext
+            .iter()
+            .copied()
+            .chain((want != Want::Picture).then_some("txt"))
+            .collect();
+        let dialog = rfd::AsyncFileDialog::new().add_filter(what, &ext);
         let ctx = ctx.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let Some(f) = dialog.pick_file().await else { return };
             let picked = Picked {
-                picture,
+                want,
                 name: f.file_name(),
                 bytes: f.read().await,
                 from: None,
@@ -245,6 +279,13 @@ mod imp {
     }
     pub fn kept_machine() -> Option<String> {
         storage()?.get_item(MACHINE).ok()?
+    }
+    /// Whether it worked: a browser may not allow it.
+    pub fn keep_themes(text: &str) -> bool {
+        storage().is_some_and(|s| s.set_item(THEMES, text).is_ok())
+    }
+    pub fn kept_themes() -> Option<String> {
+        storage()?.get_item(THEMES).ok()?
     }
     /// The page's address, without what's after a #.
     pub fn page_address() -> Option<String> {

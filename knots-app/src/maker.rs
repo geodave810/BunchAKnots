@@ -1,8 +1,10 @@
 //! The box that makes patterns from a theme, a few at a time to choose from.
 
 use crate::color_box::swatch;
+use crate::platform;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use knots_core::generate::{Amount, Arrange, Border, Recipe, Symmetry, Theme, GROUPS, ROWS};
+use knots_core::mytheme::{self, MyTheme};
 use knots_core::{loom, machine::Machine, report::size, Design};
 
 pub enum Did {
@@ -22,6 +24,37 @@ pub struct Maker {
     picked: usize,
     /// What's worth knowing about the one that's picked.
     about: (Option<Recipe>, String),
+    /// Their own themes, and the name of the one that's chosen.
+    themes: Vec<MyTheme>,
+    mine: Option<String>,
+    asking: Asking,
+    /// What was just done with a theme.
+    note: String,
+}
+
+/// What the line of buttons is asking about a theme.
+#[derive(PartialEq)]
+enum Asking {
+    Nothing,
+    /// A name for the choices there are now.
+    Name(String),
+    /// Another name for the one that's chosen.
+    Rename(String),
+    Delete,
+}
+
+/// The themes that were saved.
+pub fn kept() -> Vec<MyTheme> {
+    let t = platform::kept_themes().and_then(|t| mytheme::from_text(&t));
+    t.map_or(vec![], |t| t.0)
+}
+
+/// The same choices, whatever the number.
+fn same(a: &Recipe, b: &Recipe) -> bool {
+    Recipe {
+        seed: b.seed,
+        ..a.clone()
+    } == *b
 }
 
 /// A number nobody has to think of.
@@ -66,12 +99,85 @@ impl Maker {
     pub fn new(d: &Design) -> Maker {
         // Goes on from a design that was made here.
         let base = Recipe::from_text(&d.recipe).unwrap_or_else(|| Recipe::new(Theme::default(), any_number()));
+        let themes = kept();
+        let mine = themes.iter().find(|t| same(&t.recipe, &base)).map(|t| t.name.clone());
         Maker {
             base,
             shown: vec![],
             picked: 0,
             about: (None, String::new()),
+            themes,
+            mine,
+            asking: Asking::Nothing,
+            note: String::new(),
         }
+    }
+    /// Starts with one of their own themes.
+    pub fn with(t: &MyTheme) -> Maker {
+        let mut m = Maker::new(&Design::default());
+        m.choose(t.clone());
+        m
+    }
+    fn choose(&mut self, t: MyTheme) {
+        self.base = t.recipe;
+        self.mine = Some(t.name);
+        self.picked = 0;
+    }
+    /// The one that's chosen, as it was saved.
+    fn saved(&self) -> Option<&MyTheme> {
+        mytheme::find(&self.themes, self.mine.as_ref()?).map(|k| &self.themes[k])
+    }
+
+    /// Changes the list and keeps it. It's read again first, in case another
+    /// window or tab has saved one.
+    fn change(&mut self, did: String, how: impl FnOnce(&mut Vec<MyTheme>)) {
+        self.themes = kept();
+        how(&mut self.themes);
+        self.note = if platform::keep_themes(&mytheme::to_text(&self.themes)) {
+            did
+        } else if platform::IS_WEB {
+            "This browser won't keep it. Save it to a file instead, in My Themes.".into()
+        } else {
+            "Couldn't save your themes on this computer.".into()
+        };
+    }
+
+    /// Adds the themes in a file, and shows the first.
+    pub fn take_in(&mut self, file: &str, text: &str) {
+        self.asking = Asking::Nothing;
+        let Some((list, bad)) = mytheme::from_text(text) else {
+            self.note = format!("{file} isn't a Bunch-a-Knots theme.");
+            return;
+        };
+        if list.is_empty() {
+            self.note = format!("No theme in {file} could be read. It may be from a newer version.");
+            return;
+        }
+        let mut names = vec![];
+        self.change(String::new(), |all| {
+            names = list.into_iter().map(|t| mytheme::bring_in(all, t)).collect();
+        });
+        if let Some(k) = mytheme::find(&self.themes, &names[0]) {
+            self.choose(self.themes[k].clone());
+        }
+        if self.note.is_empty() {
+            self.note = match names.len() {
+                1 => format!("Added {} to My Themes.", names[0]),
+                n => format!("Added {n} themes to My Themes."),
+            };
+            if bad > 0 {
+                self.note += &format!(" {bad} couldn't be read.");
+            }
+        }
+    }
+
+    /// The hanging, named after their own theme if it's from one.
+    fn design(&self, r: &Recipe) -> Box<Design> {
+        let mut d = r.design();
+        if let Some(t) = self.saved().filter(|t| same(&t.recipe, r)) {
+            d.name = format!("{} {}", t.name, r.seed);
+        }
+        Box::new(d)
     }
 
     /// The ones to choose from, drawn again when something has changed.
@@ -138,7 +244,7 @@ impl Maker {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.button(RichText::new("Use This One").strong()).clicked() {
-                    did = Did::Use(Box::new(self.shown[self.picked].0.design()));
+                    did = Did::Use(self.design(&self.shown[self.picked].0));
                 }
                 if ui
                     .button("Make 6 More")
@@ -156,11 +262,162 @@ impl Maker {
                     did = Did::Close;
                 }
             });
+            ui.add_space(2.0);
+            self.my_themes(ui);
         });
         if r.should_close() && matches!(did, Did::Nothing) {
             did = Did::Close;
         }
         did
+    }
+
+    /// The line for saving the choices as a theme, and looking after them.
+    fn my_themes(&mut self, ui: &mut egui::Ui) {
+        let mut asking = std::mem::replace(&mut self.asking, Asking::Nothing);
+        let renaming = matches!(asking, Asking::Rename(_));
+        ui.horizontal_wrapped(|ui| {
+            let next = match &mut asking {
+                Asking::Nothing => self.theme_buttons(ui),
+                Asking::Name(name) | Asking::Rename(name) => self.ask_name(ui, name, renaming),
+                Asking::Delete => self.ask_delete(ui),
+            };
+            if let Some(next) = next {
+                asking = next;
+            }
+        });
+        self.asking = asking;
+        // Always there, so that the box doesn't jump.
+        ui.label(&self.note);
+    }
+
+    fn theme_buttons(&mut self, ui: &mut egui::Ui) -> Option<Asking> {
+        let mut next = None;
+        if ui
+            .button("Save as My Theme…")
+            .on_hover_text("Keep these choices under a name of your own")
+            .clicked()
+        {
+            next = Some(Asking::Name(String::new()));
+        }
+        if let Some(t) = self.saved().cloned() {
+            let changed = !same(&t.recipe, &self.base);
+            if ui
+                .add_enabled(changed, egui::Button::new("Save Changes"))
+                .on_hover_text(format!("Keep the changes in {}", t.name))
+                .clicked()
+            {
+                let new = MyTheme {
+                    recipe: self.base.clone(),
+                    name: t.name.clone(),
+                };
+                self.change(format!("Saved the changes in {}.", t.name), |all| {
+                    mytheme::put(all, new)
+                });
+            }
+            if ui.button("Rename…").clicked() {
+                next = Some(Asking::Rename(t.name.clone()));
+            }
+            if ui.button("Delete…").clicked() {
+                next = Some(Asking::Delete);
+            }
+            if ui
+                .button("Save to a File…")
+                .on_hover_text("To send to someone, or to keep a copy")
+                .clicked()
+            {
+                self.to_file(&t);
+            }
+        }
+        if ui
+            .button("Open a Theme File…")
+            .on_hover_text("Add a theme that someone sent you")
+            .clicked()
+        {
+            platform::ask_open(ui.ctx(), platform::Want::Theme);
+        }
+        if next.is_some() {
+            self.note.clear();
+        }
+        next
+    }
+
+    fn ask_name(&mut self, ui: &mut egui::Ui, name: &mut String, renaming: bool) -> Option<Asking> {
+        ui.label("Name");
+        let r = ui.add(
+            egui::TextEdit::singleline(name)
+                .char_limit(mytheme::LONGEST)
+                .hint_text("Such as Cabin colors")
+                .desired_width(190.0),
+        );
+        let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let tidy = mytheme::tidy_name(name);
+        let there = mytheme::find(&self.themes, &tidy).map(|k| &self.themes[k].name);
+        // A theme may have its own name again, with other capitals.
+        let taken = there.is_some() && !(renaming && there == self.mine.as_ref());
+        let word = if taken { "Replace" } else { "Save" };
+        let ok = ui.add_enabled(!tidy.is_empty(), egui::Button::new(word)).clicked();
+        let cancel = ui.button("Cancel").clicked();
+        if taken {
+            ui.label("You already have one with that name.");
+        }
+        // Return is enough for a new name, but not to replace one.
+        if ok || entered && !taken && !tidy.is_empty() {
+            let old = self.mine.clone().filter(|_| renaming);
+            let t = MyTheme {
+                name: tidy.clone(),
+                recipe: match self.saved().filter(|_| renaming) {
+                    Some(t) => t.recipe.clone(),
+                    None => self.base.clone(),
+                },
+            };
+            self.change(format!("Saved {tidy} in My Themes."), |all| {
+                if let Some(k) = old.and_then(|o| mytheme::find(all, &o)) {
+                    all.remove(k);
+                }
+                mytheme::put(all, t);
+            });
+            self.mine = Some(tidy);
+            return Some(Asking::Nothing);
+        }
+        if name.is_empty() && !r.has_focus() && !cancel {
+            r.request_focus();
+        }
+        cancel.then_some(Asking::Nothing)
+    }
+
+    fn ask_delete(&mut self, ui: &mut egui::Ui) -> Option<Asking> {
+        let name = self.mine.clone().unwrap_or_default();
+        ui.label(format!("Delete {name}? Patterns made from it stay."));
+        if ui.button("Delete").clicked() {
+            self.change(format!("Deleted {name}."), |all| {
+                if let Some(k) = mytheme::find(all, &name) {
+                    all.remove(k);
+                }
+            });
+            self.mine = None;
+            return Some(Asking::Nothing);
+        }
+        ui.button("Keep It").clicked().then_some(Asking::Nothing)
+    }
+
+    fn to_file(&mut self, t: &MyTheme) {
+        let plain = |c: char| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                ' '
+            }
+        };
+        let name: String = t.name.chars().map(plain).collect();
+        let name = if name.trim().is_empty() { "Theme" } else { name.trim() };
+        let at = platform::ask_save(&format!("{name}.knottheme"), "Bunch-a-Knots theme", "knottheme");
+        if let Some(p) = at {
+            let text = mytheme::to_text(std::slice::from_ref(t));
+            self.note = match platform::write(&p, text.as_bytes()) {
+                Ok(()) => format!("{} {}.", platform::SAVED, platform::name_of(&p)),
+                Err(e) => format!("Couldn't save: {e}"),
+            };
+        }
     }
 
     /// The pictures, to click on. Clicking twice uses one.
@@ -170,6 +427,7 @@ impl Maker {
         // All the same size, in the shape they're woven.
         let shape = self.base.rows as f32 * 4.0 / 201.6;
         let w = w.min((tall / 2.0 - 34.0).max(70.0) / shape);
+        let mut pick = self.picked;
         egui::Grid::new("made").spacing(Vec2::new(10.0, 8.0)).show(ui, |ui| {
             for (k, (r, t)) in self.shown.iter().enumerate() {
                 ui.vertical(|ui| {
@@ -182,10 +440,10 @@ impl Maker {
                             .rect_stroke(rect.expand(3.0), 2.0, ring, StrokeKind::Inside);
                     }
                     if resp.clicked() {
-                        self.picked = k;
+                        pick = k;
                     }
                     if resp.double_clicked() {
-                        *did = Did::Use(Box::new(r.design()));
+                        *did = Did::Use(self.design(r));
                     }
                     ui.small(format!("No. {}", r.seed));
                 });
@@ -194,6 +452,7 @@ impl Maker {
                 }
             }
         });
+        self.picked = pick;
     }
 
     /// The picked one's size and what it takes on the loom.
@@ -220,6 +479,8 @@ impl Maker {
     }
 
     fn choices(&mut self, ui: &mut egui::Ui, inches: bool) {
+        let own = self.saved().is_some();
+        let (mut choose, mut leave) = (None, false);
         let b = &mut self.base;
         let was = b.theme;
         egui::Grid::new("choices")
@@ -230,26 +491,54 @@ impl Maker {
                 ui.label("Kind");
                 egui::ComboBox::from_id_salt("group")
                     .width(170.0)
-                    .selected_text(GROUPS[group].0)
+                    .selected_text(if own { "My Themes" } else { GROUPS[group].0 })
                     .show_ui(ui, |ui| {
+                        if let Some(t) = self.themes.first() {
+                            if ui.selectable_label(own, "My Themes").clicked() && !own {
+                                choose = Some(t.clone());
+                            }
+                            ui.separator();
+                        }
                         for (k, (name, themes)) in GROUPS.iter().enumerate() {
-                            if ui.selectable_label(k == group, *name).clicked() && k != group {
+                            let on = k == group && !own;
+                            if ui.selectable_label(on, *name).clicked() && !on {
+                                if own {
+                                    // None of their own choices are left.
+                                    *b = Recipe::new(themes[0], b.seed);
+                                    leave = true;
+                                }
                                 b.theme = themes[0];
                             }
                         }
                     });
                 ui.end_row();
                 ui.label("Theme");
+                let shown = self.mine.as_deref().filter(|_| own).unwrap_or(b.theme.label());
                 egui::ComboBox::from_id_salt("theme")
                     .width(170.0)
                     .height(420.0)
-                    .selected_text(b.theme.label())
+                    .truncate()
+                    .selected_text(shown)
                     .show_ui(ui, |ui| {
+                        if own {
+                            for t in &self.themes {
+                                let on = self.mine.as_ref() == Some(&t.name);
+                                if ui.selectable_label(on, &t.name).clicked() {
+                                    choose = Some(t.clone());
+                                }
+                            }
+                            return;
+                        }
                         for &t in GROUPS[group].1 {
                             ui.selectable_value(&mut b.theme, t, t.label());
                         }
                     });
                 ui.end_row();
+                if own {
+                    ui.label("Based on");
+                    ui.label(b.theme.label());
+                    ui.end_row();
+                }
                 if b.theme != was {
                     // Its own colors and things. The rest stays as it was set.
                     b.paint = b.theme.palettes()[0].to_vec();
@@ -328,6 +617,13 @@ impl Maker {
                 });
                 ui.end_row();
             });
+        if leave {
+            self.mine = None;
+        }
+        if let Some(t) = choose {
+            self.note.clear();
+            self.choose(t);
+        }
     }
 }
 
