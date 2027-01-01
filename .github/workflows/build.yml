@@ -73,14 +73,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/BunchAKnots.exe, README.md, LICENSE dist/
+          Copy-Item target/release/BunchAKnots.exe, README.md, LICENSE, THIRD-PARTY-NOTICES.txt dist/
           Compress-Archive -Path dist/* -DestinationPath "BunchAKnots-windows-$env:VER.zip"
 
       - name: Package (Linux / macOS)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          cp target/release/BunchAKnots README.md LICENSE dist/
+          cp target/release/BunchAKnots README.md LICENSE THIRD-PARTY-NOTICES.txt dist/
           tar -czf "BunchAKnots-${{ matrix.name }}-$VER.tar.gz" -C dist .
 
       - uses: actions/upload-artifact@v6

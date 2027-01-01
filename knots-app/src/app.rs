@@ -2317,7 +2317,7 @@ impl eframe::App for KnotApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);
         }
-        self.help = self.help.filter(|&h| help::show(ctx, h));
+        self.help = self.help.and_then(|h| help::show(ctx, h));
         self.share_box(ctx);
         if let Some(mut b) = self.loom.take() {
             let did = b.show(ctx, &mut self.design, self.inches);

@@ -1682,7 +1682,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "knots-app"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "eframe",
  "image",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "knots-core"
-version = "0.12.0"
+version = "0.12.1"
 
 [[package]]
 name = "libc"
