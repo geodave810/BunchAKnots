@@ -108,6 +108,8 @@ pub struct KnotApp {
     /// The Save for Loom box is open.
     loom: Option<loom_box::LoomBox>,
     colors: Option<color_box::ColorBox>,
+    /// The last theme that was being built.
+    building: Option<knots_core::generate::Recipe>,
     /// The color being painted with, and whether the picture is out of date
     /// (big pieces wait until the mouse is let go).
     brush: u8,
@@ -182,6 +184,7 @@ impl KnotApp {
             help: None,
             loom: None,
             colors: None,
+            building: None,
             brush: 0,
             both_sides: false,
             maker: None,
@@ -686,6 +689,13 @@ impl KnotApp {
                     );
                     if make.clicked() {
                         self.maker = Some(maker::Maker::new(&self.design));
+                        ui.close_menu();
+                    }
+                    let own = ui
+                        .button("Build Your Own Theme…")
+                        .on_hover_text("Mix pictures from any theme, with your own background and colors");
+                    if own.clicked() {
+                        self.maker = Some(maker::Maker::builder(&self.design, self.building.as_ref()));
                         ui.close_menu();
                     }
                     // Read when the menu is opened, and not on every frame.
@@ -2398,7 +2408,9 @@ impl eframe::App for KnotApp {
         }
         self.photo_box(ctx);
         if let Some(mut m) = self.maker.take() {
-            match m.show(ctx, self.inches) {
+            let did = m.show(ctx, self.inches);
+            self.building = m.building().or(self.building.take());
+            match did {
                 maker::Did::Nothing => self.maker = Some(m),
                 maker::Did::Close => {}
                 maker::Did::Use(d) => self.ask(Pending::Start(d), ctx),

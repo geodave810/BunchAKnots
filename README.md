@@ -49,6 +49,8 @@ The first build downloads its libraries and takes several minutes. Versions are 
 
 **Make a Pattern** (in the Patterns menu) makes wall hangings from a theme: seasons, holidays, nature, the coast, and geometric styles such as Southwestern, stained glass and Art Deco. It shows six at a time. Choose what's in it, the layout, colors, rows, symmetry, density, detail and border, or ask for six more. Each has a number, and the same number and choices always make the same pattern. The pattern is an ordinary design, so you can paint on it afterwards. Fifty ready-made ones are in the same menu under **Seasons**, **Holidays**, **Nature**, **Coastal** and **Geometric**. All of them fit the 24-cord loom.
 
+**Build Your Own Theme** (in the Patterns menu, or **Build Your Own** under **Kind** in Make a Pattern) mixes any of the 42 pictures, up to 12 at once. For each one, choose how often it comes up and its main color, or leave the color to the program. Then choose the layout, a background (hills, mountains, sea, a banded sky, stripes, checks or zigzags), what's around the pictures (sun, moon, gulls or dots), the picture size, and a border and its style. Starting from another theme in Make a Pattern keeps its pictures and colors. Some pictures need 16 of the 24 cords, such as the fox and the owl, so they mostly appear alone.
+
 **My Themes:** in Make a Pattern, **Save as My Theme** keeps all the choices under a name of your own: what's in it, the layout, colors, rows, symmetry, density, detail and border. It's then in the **Kind** list and under **Patterns > My Themes**, and **Make 6 More** works as with any theme. **Save to a File** makes a small `.knottheme` file to send to someone or to keep. The program keeps themes in `my-themes.txt`, in `%APPDATA%\BunchAKnots` on Windows and `~/.config/BunchAKnots` on Mac and Linux. The web version keeps them in the browser, which can lose them, so save the ones you want to keep to files.
 
 **Change Colors** (in the Edit menu) gives any design other colors without changing the pattern. Change them one at a time, or take a theme's colors. It warns when two are hard to tell apart.
@@ -95,6 +97,7 @@ knots-core/   no GUI and no dependencies, like beads-core
   mat.rs      the path of the cord in a Celtic mat or a Turk's head
   friendship.rs works out the knots for a friendship picture
   generate.rs patterns for wall hangings, from a theme and a number
+  generate/own.rs  themes that people build themselves
   motif.rs    the little pictures they're made with
   mytheme.rs  people's own themes, and their file
   recolor.rs  other colors for a finished design
@@ -128,14 +131,14 @@ The settings are in `.github/workflows`:
 **Publishing a version**, with [GitHub Desktop](https://desktop.github.com):
 1. Change `version` in `Cargo.toml` and build once, so that `Cargo.lock` follows.
 2. Type a short summary and click **Commit to main**.
-3. In **History**, right-click the top entry, choose **Create Tag…**, and type the version with a `v` in front, such as `v0.14.0`.
+3. In **History**, right-click the top entry, choose **Create Tag…**, and type the version with a `v` in front, such as `v0.15.0`.
 4. Click **Push origin**.
 
 When the **Actions** tab on GitHub is green, the **Releases** page has:
-   - `BunchAKnots-windows-0.14.0.zip`
-   - `BunchAKnots-linux-0.14.0.tar.gz`
-   - `BunchAKnots-macos-0.14.0.tar.gz`
-   - `BunchAKnots-web-0.14.0.zip`
+   - `BunchAKnots-windows-0.15.0.zip`
+   - `BunchAKnots-linux-0.15.0.tar.gz`
+   - `BunchAKnots-macos-0.15.0.tar.gz`
+   - `BunchAKnots-web-0.15.0.zip`
 
 If the tag and the version in `Cargo.toml` don't match, the build stops and says so.
 

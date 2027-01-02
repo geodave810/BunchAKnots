@@ -89,7 +89,12 @@ choices!(Arrange {
     One "One big picture",
     Bands "Bands",
     Scattered "Scattered",
+    /// Only for themes that people build.
+    Pair "Two together",
 });
+
+mod own;
+pub use own::{icon, often, Build, Edging, Extra, Ground, Item, Size, MOST};
 choices!(
     /// A theme's place here is part of every pattern made from it, so new ones go
     /// at the end. `GROUPS` has the order they're shown in.
@@ -124,6 +129,8 @@ choices!(
     Nautical "Nautical",
     SeaLife "Sea life",
     Waves "Waves",
+    /// What it shows is in the recipe.
+    Own "Build Your Own",
 });
 
 /// The themes as they're shown.
@@ -334,6 +341,13 @@ impl Theme {
                 &[NAVY, GOLD, WHITE, AQUA, PINK, ORANGE],
                 &[AQUA, RED, NAVY, CREAM, GOLD, WHITE],
             ],
+            Theme::Own => &[
+                &[SKY, GREEN, RED, NAVY, WHITE, GOLD],
+                &[CREAM, RUST, GREEN, NAVY, GOLD, BROWN],
+                &[NAVY, WHITE, GOLD, RED, GREEN, SKY],
+                &[SAND, TEAL, RUST, NAVY, CREAM, GREEN],
+                &[MINT, PURPLE, PINK, GREEN, YELLOW, WHITE],
+            ],
             // Sky, three kinds of water, foam last, and the sun.
             Theme::Waves => &[
                 &[CREAM, NAVY, TEAL, AQUA, WHITE, GOLD],
@@ -460,6 +474,8 @@ pub struct Recipe {
     pub density: Amount,
     pub detail: Amount,
     pub border: Border,
+    /// For `Theme::Own`, and only for that.
+    pub build: Option<Build>,
 }
 
 impl Default for Recipe {
@@ -573,6 +589,17 @@ impl Recipe {
             density: Amount::Medium,
             detail: Amount::Medium,
             border: Border::Auto,
+            build: (theme == Theme::Own).then(|| Build::like(theme)),
+        }
+    }
+    /// One to build on, which starts as what this one is.
+    pub fn to_build(&self) -> Recipe {
+        Recipe {
+            theme: Theme::Own,
+            motif: None,
+            colors: self.colors.max(5),
+            build: Some(Build::like(self.theme)),
+            ..self.clone()
         }
     }
 
@@ -584,7 +611,7 @@ impl Recipe {
             .iter()
             .map(|c| format!("{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
             .collect();
-        [
+        let line = [
             self.theme.label().to_lowercase().replace([' ', '\''], "-"),
             self.seed.to_string(),
             at(self.colors),
@@ -598,10 +625,18 @@ impl Recipe {
             at(self.border as usize),
             hex.join(","),
         ]
-        .join(" ")
+        .join(" ");
+        match &self.build {
+            Some(b) => format!("{line} {}", b.to_text()),
+            None => line,
+        }
     }
     pub fn from_text(t: &str) -> Option<Recipe> {
-        let w: Vec<&str> = t.split_whitespace().collect();
+        let mut w: Vec<&str> = t.split_whitespace().collect();
+        let build = match w.len() {
+            12 => Some(Build::from_text(w.pop()?)?),
+            _ => None,
+        };
         let [theme, seed, colors, rows, arrange, motif, symmetry, density, detail, border, paint] = w[..] else {
             return None;
         };
@@ -611,6 +646,9 @@ impl Recipe {
         let theme = *Theme::ALL
             .iter()
             .find(|x| x.label().to_lowercase().replace([' ', '\''], "-") == theme)?;
+        if build.is_some() != (theme == Theme::Own) {
+            return None;
+        }
         let paint: Vec<Rgb> = paint
             .split(',')
             .filter_map(|h| {
@@ -635,6 +673,7 @@ impl Recipe {
             density: one(Amount::ALL, density)?,
             detail: one(Amount::ALL, detail)?,
             border: one(Border::ALL, border)?,
+            build,
         })
     }
 
@@ -651,6 +690,10 @@ impl Recipe {
         let k = self.allowed();
         let mut art = Art::new(self.rows.clamp(ROWS.0, ROWS.1), 0);
         let (mirror, border) = match self.theme {
+            Theme::Own => match &self.build {
+                Some(b) => own::paint(&mut art, &mut rng, self, b, k),
+                None => ((false, false), false),
+            },
             Theme::Southwestern => southwestern(&mut art, &mut rng, self),
             Theme::Chevron => chevron(&mut art, &mut rng, self, k),
             Theme::Pyramid => pyramid(&mut art, &mut rng, self, k),
@@ -690,7 +733,10 @@ impl Recipe {
             Border::Ends => (false, true),
             Border::Round => (true, true),
         };
-        edge(&mut art, &mut rng, self.detail, sides, ends, k);
+        match self.build.as_ref().map(|b| b.edging) {
+            None | Some(Edging::Auto) => edge(&mut art, &mut rng, self.detail, sides, ends, k),
+            Some(style) => own::edging(&mut art, style, sides, ends, k),
+        }
         // Colors past what's allowed turn into the nearest that is, but never
         // into the background, or things would vanish.
         let far = |a: Rgb, b: Rgb| (0..3).map(|i| (a[i] as i32 - b[i] as i32).pow(2)).sum::<i32>();
@@ -722,7 +768,10 @@ impl Recipe {
     pub fn design(&self) -> Design {
         let (grid, paint) = self.picture();
         Design {
-            name: format!("{} {}", self.theme.label(), self.seed),
+            name: match &self.build {
+                Some(b) => format!("{} {}", b.name(), self.seed),
+                None => format!("{} {}", self.theme.label(), self.seed),
+            },
             cord_mm: 4.0,
             cords: vec![self.paint[0]; WIDE],
             top: Top::Dowel,
@@ -1872,6 +1921,40 @@ fn waves(art: &mut Art, rng: &mut Rng, s: &Recipe, k: usize) -> Usual {
     ((false, false), false)
 }
 
+/// Things that don't stand on the ground.
+fn floats(m: Motif) -> bool {
+    matches!(
+        m,
+        M::Star
+            | M::Snowflake
+            | M::Heart
+            | M::Butterfly
+            | M::Bat
+            | M::Sun
+            | M::Moon
+            | M::Fish
+            | M::Daisy
+            | M::Ornament
+            | M::Wreath
+            | M::MapleLeaf
+            | M::Turtle
+            | M::Firework
+            | M::Turkey
+            | M::Anchor
+            | M::Starfish
+            | M::AngelFish
+            | M::Gull
+    )
+}
+
+/// Things with a left and a right.
+fn lopsided(m: Motif) -> bool {
+    matches!(
+        m,
+        M::Moon | M::Fish | M::Bird | M::Rose | M::CandyCane | M::Palm | M::Boat | M::Pumpkin | M::AngelFish
+    )
+}
+
 /// One big picture. Whether it's the same on both sides.
 fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 4]), k: usize) -> bool {
     let high = art.high();
@@ -2015,20 +2098,10 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
             let tall = m.tall();
             let most = 168.0_f64.min((low - 8.0) * 0.94 / tall);
             let wide = most * rng.real(0.86, 1.0);
-            let (on_ground, floats) = match m {
-                M::Star | M::Snowflake | M::Heart | M::Butterfly | M::Bat | M::Sun | M::Moon | M::Fish => (false, true),
-                M::Daisy
-                | M::Ornament
-                | M::Wreath
-                | M::MapleLeaf
-                | M::Turtle
-                | M::Firework
-                | M::Turkey
-                | M::Anchor
-                | M::Starfish
-                | M::AngelFish
-                | M::Gull => (false, true),
-                _ => (ground.is_some(), ground.is_none()),
+            let (on_ground, floats) = if floats(m) {
+                (false, true)
+            } else {
+                (ground.is_some(), ground.is_none())
             };
             let sink = if on_ground { 13.0 } else { 0.0 };
             let y = if floats {
@@ -2084,10 +2157,7 @@ fn scene(art: &mut Art, rng: &mut Rng, s: &Recipe, (m, colors): (Motif, [usize; 
                     }
                 }
             }
-            even && !matches!(
-                m,
-                M::Moon | M::Fish | M::Bird | M::Rose | M::CandyCane | M::Palm | M::Boat | M::Pumpkin | M::AngelFish
-            )
+            even && !lopsided(m)
         }
     }
 }
@@ -2101,8 +2171,30 @@ mod tests {
         1865728367, 2599851376, 1184784351, 1678706055, 3723453948, 316398295, 3516493671, 591611517, 3979146791,
         1857144135, 1115332370, 2218982906, 2197094770, 3095926105, 3555493068, 1303775819, 4123969863, 3453936903,
         3123502215, 2618621992, 545032041, 3458993671, 4226485255, 693694960, 520236167, 2399120790, 303871592,
-        2933130096, 1257054046,
+        2933130096, 1257054046, 351107052,
     ];
+
+    /// Some pictures or none, and everything else by chance.
+    fn any_build(rng: &mut Rng) -> Build {
+        let mut items: Vec<Item> = vec![];
+        for _ in 0..rng.below(7) {
+            let motif = rng.pick(&Motif::ALL);
+            if items.iter().all(|i| i.motif != motif) {
+                items.push(Item {
+                    motif,
+                    often: rng.pick(Amount::ALL),
+                    color: rng.pick(&[None, None, Some(1), Some(3), Some(5)]),
+                });
+            }
+        }
+        Build {
+            items,
+            ground: rng.pick(Ground::ALL),
+            extra: rng.pick(Extra::ALL),
+            size: rng.pick(Size::ALL),
+            edging: rng.pick(Edging::ALL),
+        }
+    }
 
     /// Every theme with all sorts of choices.
     fn all(seeds: u32) -> Vec<Recipe> {
@@ -2112,6 +2204,7 @@ mod tests {
                 let mut rng = Rng(seed as u64 * 77 + theme as u64);
                 let paint = rng.pick(theme.palettes()).to_vec();
                 let motif = theme.motifs().get(rng.below(6)).map(|m| m.0);
+                let build = (theme == Theme::Own).then(|| any_build(&mut rng));
                 v.push(Recipe {
                     paint,
                     motif,
@@ -2122,6 +2215,7 @@ mod tests {
                     density: rng.pick(Amount::ALL),
                     detail: rng.pick(Amount::ALL),
                     border: rng.pick(Border::ALL),
+                    build,
                     ..Recipe::new(theme, seed)
                 });
             }
@@ -2171,7 +2265,73 @@ mod tests {
     #[test]
     fn themes_are_all_shown() {
         for t in Theme::ALL {
-            assert_eq!(GROUPS.iter().filter(|g| g.1.contains(t)).count(), 1, "{}", t.label());
+            // The one to build has a place of its own.
+            let n = if *t == Theme::Own { 0 } else { 1 };
+            assert_eq!(GROUPS.iter().filter(|g| g.1.contains(t)).count(), n, "{}", t.label());
+        }
+    }
+
+    #[test]
+    fn motifs_are_all_listed() {
+        for (k, m) in Motif::ALL.iter().enumerate() {
+            assert_eq!(*m as usize, k);
+            assert!(icon(*m, 24).iter().any(|c| c[3] > 0));
+        }
+    }
+
+    /// Any of the things can be seen, on any background.
+    #[test]
+    fn built_ones_show_their_things() {
+        for m in Motif::ALL {
+            for &ground in Ground::ALL {
+                let r = |items| Recipe {
+                    arrange: Arrange::One,
+                    colors: 6,
+                    build: Some(Build {
+                        items,
+                        ground,
+                        extra: Extra::None,
+                        ..Build::default()
+                    }),
+                    ..Recipe::new(Theme::Own, 5)
+                };
+                let count = |r: Recipe| {
+                    let (g, p) = r.picture();
+                    let v: Vec<Rgb> = g.iter().flatten().map(|&c| p[c as usize]).collect();
+                    v
+                };
+                let (with, without) = (count(r(vec![Item::new(m)])), count(r(vec![])));
+                let n = with.iter().zip(&without).filter(|(a, b)| a != b).count();
+                assert!(n > 60, "{} on {}: {n}", m.label(), ground.label());
+            }
+        }
+    }
+
+    #[test]
+    fn bad_builds_are_refused() {
+        let good = Recipe::new(Theme::Own, 1).to_text();
+        assert!(Recipe::from_text(&good).is_some());
+        let line = good.rsplit_once(' ').unwrap().0;
+        for end in [
+            "",
+            " x",
+            " pine-tree:1:0/0/0/0",
+            " moose:1:0/0/0/0/0",
+            " pine-tree:9:0/0/0/0/0",
+            " /0/0/99/0",
+        ] {
+            assert_eq!(Recipe::from_text(&format!("{line}{end}")), None, "{end}");
+        }
+        let beach = Recipe::new(Theme::Beach, 1);
+        assert_eq!(
+            Recipe::from_text(&format!("{} pine-tree:1:0/0/0/1/0", beach.to_text())),
+            None
+        );
+        // Any theme can be built on, and keeps its colors.
+        for t in Theme::ALL {
+            let r = Recipe::new(*t, 3);
+            let b = r.to_build();
+            assert!(b.paint == r.paint && Recipe::from_text(&b.to_text()) == Some(b.clone()));
         }
     }
 

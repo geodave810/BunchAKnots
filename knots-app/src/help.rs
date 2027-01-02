@@ -21,6 +21,7 @@ const NOTICES: &str = include_str!("../../THIRD-PARTY-NOTICES.txt");
 const START: &[&str] = &[
     "Pick a type from the Patterns menu, and then a pattern. Each one is a complete piece that you can follow as it is or change. For an empty page, use File > New.",
     "Patterns > Make a Pattern makes new wall hangings from a theme, such as a season or a holiday. Click the one you like and press Use This One. To change it, paint on the grid under Woven yarn. Save as My Theme keeps your choices under a name of your own, to make more from later.",
+    "Patterns > Build Your Own Theme mixes pictures from any theme. Press Choose Pictures, then set how often each one comes up and its color, and the background, picture size and border. Each picture takes the color nearest to its usual one, so give it a green for trees or a red for hearts.",
     "Under Cords, set how many cords there are and their colors, thickness and kind. The colors of weavers and yarn are there too; to change them in one section only, choose that section. Edit > Change Colors gives the whole piece new colors at once, your own or a theme's, without changing the pattern.",
     "Under Sections, press + Add a section to put in a weave, knot or bead. Sections are worked from the top down, and baskets from the base up. Click one to change its size, move it, copy it or delete it.",
     "Press Show Me How to see the chosen section being made, or Watch it being made to see the whole piece.",

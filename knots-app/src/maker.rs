@@ -3,7 +3,11 @@
 use crate::color_box::swatch;
 use crate::platform;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
-use knots_core::generate::{Amount, Arrange, Border, Recipe, Symmetry, Theme, GROUPS, ROWS};
+use knots_core::generate::{
+    icon, often, Amount, Arrange, Border, Build, Edging, Extra, Ground, Item, Recipe, Size, Symmetry, Theme, GROUPS,
+    MOST, ROWS,
+};
+use knots_core::motif::Motif;
 use knots_core::mytheme::{self, MyTheme};
 use knots_core::{loom, machine::Machine, report::size, Design};
 
@@ -30,6 +34,8 @@ pub struct Maker {
     asking: Asking,
     /// What was just done with a theme.
     note: String,
+    /// A small picture of each thing there is.
+    icons: Vec<egui::TextureHandle>,
 }
 
 /// What the line of buttons is asking about a theme.
@@ -110,7 +116,27 @@ impl Maker {
             mine,
             asking: Asking::Nothing,
             note: String::new(),
+            icons: vec![],
         }
+    }
+    /// The theme that's being built, to go on with later.
+    pub fn building(&self) -> Option<Recipe> {
+        (self.base.theme == Theme::Own).then(|| self.base.clone())
+    }
+    /// Starts with a theme to build, or goes on with the last one.
+    pub fn builder(d: &Design, last: Option<&Recipe>) -> Maker {
+        let mut m = Maker::new(d);
+        if let Some(r) = last {
+            m.base = r.clone();
+            m.mine = m.themes.iter().find(|t| same(&t.recipe, r)).map(|t| t.name.clone());
+        } else if m.base.theme != Theme::Own {
+            m.base = Recipe {
+                colors: 6,
+                ..Recipe::new(Theme::Own, any_number())
+            };
+            m.mine = None;
+        }
+        m
     }
     /// Starts with one of their own themes.
     pub fn with(t: &MyTheme) -> Maker {
@@ -480,7 +506,11 @@ impl Maker {
 
     fn choices(&mut self, ui: &mut egui::Ui, inches: bool) {
         let own = self.saved().is_some();
-        let (mut choose, mut leave) = (None, false);
+        let (mut choose, mut leave, mut build) = (None, false, false);
+        if self.icons.is_empty() {
+            self.icons = Motif::ALL.iter().map(|&m| load_icon(ui.ctx(), m)).collect();
+        }
+        let icons = &self.icons;
         let b = &mut self.base;
         let was = b.theme;
         egui::Grid::new("choices")
@@ -491,16 +521,25 @@ impl Maker {
                 ui.label("Kind");
                 egui::ComboBox::from_id_salt("group")
                     .width(170.0)
-                    .selected_text(if own { "My Themes" } else { GROUPS[group].0 })
+                    .selected_text(match b.theme {
+                        _ if own => "My Themes",
+                        Theme::Own => Theme::Own.label(),
+                        _ => GROUPS[group].0,
+                    })
                     .show_ui(ui, |ui| {
                         if let Some(t) = self.themes.first() {
                             if ui.selectable_label(own, "My Themes").clicked() && !own {
                                 choose = Some(t.clone());
                             }
-                            ui.separator();
                         }
+                        let on = b.theme == Theme::Own && !own;
+                        let it = ui.selectable_label(on, Theme::Own.label());
+                        if it.on_hover_text("Mix pictures from any theme").clicked() && !on {
+                            build = true;
+                        }
+                        ui.separator();
                         for (k, (name, themes)) in GROUPS.iter().enumerate() {
-                            let on = k == group && !own;
+                            let on = k == group && !own && b.theme != Theme::Own;
                             if ui.selectable_label(on, *name).clicked() && !on {
                                 if own {
                                     // None of their own choices are left.
@@ -512,29 +551,31 @@ impl Maker {
                         }
                     });
                 ui.end_row();
-                ui.label("Theme");
-                let shown = self.mine.as_deref().filter(|_| own).unwrap_or(b.theme.label());
-                egui::ComboBox::from_id_salt("theme")
-                    .width(170.0)
-                    .height(420.0)
-                    .truncate()
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        if own {
-                            for t in &self.themes {
-                                let on = self.mine.as_ref() == Some(&t.name);
-                                if ui.selectable_label(on, &t.name).clicked() {
-                                    choose = Some(t.clone());
+                if own || b.theme != Theme::Own {
+                    ui.label("Theme");
+                    let shown = self.mine.as_deref().filter(|_| own).unwrap_or(b.theme.label());
+                    egui::ComboBox::from_id_salt("theme")
+                        .width(170.0)
+                        .height(420.0)
+                        .truncate()
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            if own {
+                                for t in &self.themes {
+                                    let on = self.mine.as_ref() == Some(&t.name);
+                                    if ui.selectable_label(on, &t.name).clicked() {
+                                        choose = Some(t.clone());
+                                    }
                                 }
+                                return;
                             }
-                            return;
-                        }
-                        for &t in GROUPS[group].1 {
-                            ui.selectable_value(&mut b.theme, t, t.label());
-                        }
-                    });
-                ui.end_row();
-                if own {
+                            for &t in GROUPS[group].1 {
+                                ui.selectable_value(&mut b.theme, t, t.label());
+                            }
+                        });
+                    ui.end_row();
+                }
+                if own && b.theme != Theme::Own {
                     ui.label("Based on");
                     ui.label(b.theme.label());
                     ui.end_row();
@@ -543,6 +584,28 @@ impl Maker {
                     // Its own colors and things. The rest stays as it was set.
                     b.paint = b.theme.palettes()[0].to_vec();
                     b.motif = None;
+                    b.build = None;
+                    if b.arrange == Arrange::Pair {
+                        b.arrange = Arrange::Auto;
+                    }
+                }
+                let (paint, k) = (b.paint.clone(), b.colors.min(b.paint.len()));
+                if let Some(x) = &mut b.build {
+                    things(ui, x, icons, &paint[1..k]);
+                    pick(ui, "Layout", &mut b.arrange, Arrange::ALL, |a| match a {
+                        Arrange::Auto => "Surprise me",
+                        a => a.label(),
+                    });
+                    pick(ui, "Background", &mut x.ground, Ground::ALL, Ground::label);
+                    if b.arrange == Arrange::Bands
+                        && matches!(x.ground, Ground::Hills | Ground::Mountains | Ground::Sea | Ground::Sky)
+                    {
+                        ui.label("");
+                        ui.small("Bands leave this background out.");
+                        ui.end_row();
+                    }
+                    pick(ui, "Around them", &mut x.extra, Extra::ALL, Extra::label);
+                    pick(ui, "Picture size", &mut x.size, Size::ALL, Size::label);
                 }
                 if !b.theme.motifs().is_empty() {
                     ui.label("Show");
@@ -557,7 +620,8 @@ impl Maker {
                             }
                         });
                     ui.end_row();
-                    pick(ui, "Layout", &mut b.arrange, Arrange::ALL, Arrange::label);
+                    let some: Vec<Arrange> = Arrange::ALL.iter().copied().filter(|a| *a != Arrange::Pair).collect();
+                    pick(ui, "Layout", &mut b.arrange, &some, Arrange::label);
                 }
                 ui.label("Colors");
                 ui.vertical(|ui| {
@@ -570,6 +634,25 @@ impl Maker {
                                 b.paint = p.to_vec();
                             }
                         }
+                    });
+                    ui.menu_button("More Colors", |ui| {
+                        ui.set_width(250.0);
+                        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                            for (group, themes) in GROUPS {
+                                ui.strong(group);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(7.0, 7.0);
+                                    for t in themes {
+                                        for p in t.palettes() {
+                                            if swatch(ui, p, b.paint == *p).on_hover_text(t.label()).clicked() {
+                                                b.paint = p.to_vec();
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        });
                     });
                     ui.add_space(3.0);
                     ui.horizontal(|ui| {
@@ -603,6 +686,13 @@ impl Maker {
                 pick(ui, "Density", &mut b.density, Amount::ALL, Amount::label);
                 pick(ui, "Detail", &mut b.detail, Amount::ALL, Amount::label);
                 pick(ui, "Border", &mut b.border, Border::ALL, Border::label);
+                if let Some(x) = b
+                    .build
+                    .as_mut()
+                    .filter(|_| !matches!(b.border, Border::Auto | Border::None))
+                {
+                    pick(ui, "Border style", &mut x.edging, Edging::ALL, Edging::label);
+                }
                 ui.label("First number");
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(&mut b.seed).range(1..=LAST - MANY).speed(1.0))
@@ -617,6 +707,13 @@ impl Maker {
                 });
                 ui.end_row();
             });
+        if build {
+            // Starts as what was there, with its colors.
+            if b.theme != Theme::Own {
+                *b = b.to_build();
+            }
+            leave = true;
+        }
         if leave {
             self.mine = None;
         }
@@ -624,6 +721,121 @@ impl Maker {
             self.note.clear();
             self.choose(t);
         }
+    }
+}
+
+fn load_icon(ctx: &egui::Context, m: Motif) -> egui::TextureHandle {
+    const N: usize = 64;
+    let px = icon(m, N);
+    let pixels = px
+        .iter()
+        .map(|c| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]))
+        .collect();
+    let image = egui::ColorImage { size: [N, N], pixels };
+    ctx.load_texture(format!("thing-{}", m.label()), image, egui::TextureOptions::LINEAR)
+}
+
+/// What a built theme shows: a line for each thing, and a way to add more.
+fn things(ui: &mut egui::Ui, x: &mut Build, icons: &[egui::TextureHandle], paint: &[[u8; 3]]) {
+    ui.label("Pictures");
+    ui.vertical(|ui| {
+        ui.menu_button("Choose Pictures…", |ui| {
+            ui.set_width(286.0);
+            ui.label(format!("Click to add or take away, up to {MOST}."));
+            egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(5.0);
+                for (r, line) in Motif::ALL.chunks(6).enumerate() {
+                    ui.horizontal(|ui| {
+                        for (c, &m) in line.iter().enumerate() {
+                            let at = x.items.iter().position(|i| i.motif == m);
+                            let full = at.is_none() && x.items.len() >= MOST;
+                            let sense = if full { Sense::hover() } else { Sense::click() };
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), sense);
+                            picture_button(ui, rect, &icons[r * 6 + c], at.is_some(), resp.hovered());
+                            if resp.on_hover_text(m.label()).clicked() {
+                                match at {
+                                    Some(k) => {
+                                        x.items.remove(k);
+                                    }
+                                    None => x.items.push(Item::new(m)),
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            if ui.button("Done").clicked() {
+                ui.close_menu();
+            }
+        });
+        if x.items.is_empty() {
+            ui.small("None: only the background.");
+        }
+        let mut gone = None;
+        for (k, i) in x.items.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                let n = Motif::ALL.iter().position(|m| *m == i.motif).unwrap_or(0);
+                picture_button(ui, rect, &icons[n], false, false);
+                resp.on_hover_text(i.motif.label());
+                egui::ComboBox::from_id_salt(("often", k))
+                    .width(92.0)
+                    .selected_text(often(i.often))
+                    .show_ui(ui, |ui| {
+                        for &a in Amount::ALL {
+                            ui.selectable_value(&mut i.often, a, often(a));
+                        }
+                    })
+                    .response
+                    .on_hover_text(format!("How often there's a {}", i.motif.label().to_lowercase()));
+                let now = i.color.and_then(|c| paint.get(c - 1));
+                let button = match now {
+                    Some(c) => egui::Button::new("      ").fill(Color32::from_rgb(c[0], c[1], c[2])),
+                    None => egui::Button::new("Color"),
+                };
+                let tip = "Its main color. Left alone, it's the nearest to its usual one.";
+                egui::menu::menu_custom_button(ui, button, |ui| {
+                    if ui.selectable_label(now.is_none(), "The usual color").clicked() {
+                        i.color = None;
+                        ui.close_menu();
+                    }
+                    ui.horizontal(|ui| {
+                        for (c, p) in paint.iter().enumerate() {
+                            if swatch(ui, &[*p], i.color == Some(c + 1)).clicked() {
+                                i.color = Some(c + 1);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                })
+                .response
+                .on_hover_text(tip);
+                if ui.small_button("×").on_hover_text("Take it away").clicked() {
+                    gone = Some(k);
+                }
+            });
+        }
+        if let Some(k) = gone {
+            x.items.remove(k);
+        }
+    });
+    ui.end_row();
+}
+
+fn picture_button(ui: &egui::Ui, rect: egui::Rect, t: &egui::TextureHandle, on: bool, over: bool) {
+    // Gray enough for the white things to show.
+    let back = if over {
+        Color32::from_gray(185)
+    } else {
+        Color32::from_gray(205)
+    };
+    ui.painter().rect_filled(rect, 3.0, back);
+    let all = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter().image(t.id(), rect.shrink(2.0), all, Color32::WHITE);
+    if on {
+        let ring = Stroke::new(2.5_f32, Color32::from_rgb(40, 90, 200));
+        ui.painter().rect_stroke(rect, 3.0, ring, StrokeKind::Outside);
     }
 }
 
